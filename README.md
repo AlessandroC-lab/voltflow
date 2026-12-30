@@ -12,7 +12,7 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 
 ## Find a gadget from a video or link
 
-Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It matches product names, chips and shop links in the text, with plain word matching (`src/find.js`). It can't recognise something that is only shown and never named.
+Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/find.js`). It can't recognise something that is only shown or spoken.
 
 ## Explore
 
@@ -40,7 +40,7 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and two services used by **From link**:
 
 - `www.youtube.com`, asked for a video's title when you look up a YouTube link.
-- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, only when you tap **Read the description too** or **Read the whole page**. It receives the link.
+- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** or share a link to the app. It receives the link.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
 

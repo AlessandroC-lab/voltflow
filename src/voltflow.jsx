@@ -4,7 +4,8 @@ import {
   ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
   Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff,
 } from "lucide-react";
-import { firstUrl, youtubeId, urlWords, buildIndex, findProducts, youtubeTitle, readPage } from "./find.js";
+import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
+import { readCited } from "./cite.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -671,47 +672,59 @@ function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor })
   const index = useMemo(() => buildIndex(items), [items]);
   const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
   useEffect(() => () => { run.current = -1; }, []);
-  const show = (parts, rest) => setState({ ...rest, parts, ...findProducts(index, parts) });
+  const show = (src, rest) => setState({ ...rest, ...readCited(index, src) });
+  /* A video or page is opened right away, since its title alone rarely names the products. Long pasted text is enough by itself. */
   const look = async (raw) => {
     const value = raw.trim(); if (!value) return;
-    const me = ++run.current, u = firstUrl(value), id = youtubeId(u), alone = u && value.split(/\s+/).length === 1;
-    const parts = [...(alone ? [] : [{ text: value, weight: 1.2 }]), ...(u && !id ? [{ text: urlWords(u) + "\n" + u.href, weight: 1.5 }] : [])];
-    setState(null); setBusy(""); if (!id) { show(parts, { url: u && u.href, page: u ? hostOf(u.href) : "" }); return; }
-    setBusy("Asking YouTube for the title…");
-    let title = "", by = "", note = "";
-    try { ({ title, by } = await youtubeTitle(id)); } catch (e) { note = /^40[0-4]$/.test(e.status) ? "YouTube says this video is private or doesn't exist." : "YouTube couldn't be reached. Check your connection."; }
-    if (run.current !== me) return;
-    setBusy(""); show([{ text: title, weight: 2 }, ...parts], { url: "https://www.youtube.com/watch?v=" + id, page: "YouTube", title, by, note });
+    const me = ++run.current, u = firstUrl(value), id = youtubeId(u), alone = u && value.replace(u.href, "").trim().length < 200;
+    const src = { title: "", text: alone ? "" : value, extra: [...(alone ? [{ text: value, weight: 1.2 }] : []), ...(u && !id && alone ? [{ text: urlWords(u) + "\n" + u.href, weight: 1.5 }] : [])] };
+    const info = { url: !u || !alone ? "" : id ? "https://www.youtube.com/watch?v=" + id : u.href, video: !!id, src };
+    setState(null); setBusy("");
+    if (id) {
+      setBusy("Asking YouTube for the title…");
+      try { const t = await youtubeTitle(id); src.title = t.title; info.by = t.by; } catch (e) { info.note = /^40[0-4]$/.test(e.status) ? "YouTube says this video is private or doesn't exist." : "YouTube couldn't be reached. Check your connection."; }
+      if (run.current !== me) return;
+    }
+    setBusy(""); const now = { ...info, title: src.title }; show(src, now);
+    const known = u && !id && readCited(index, src).items.some((f) => f.score >= 100);   // a shop page that is in the catalog
+    if (info.url && !info.note && !known) more(now); else if (known) setState((x) => ({ ...x, read: true }));
   };
-  const more = async () => {
-    const me = ++run.current, was = state; setBusy("Reading the page. This can take half a minute…");
+  const more = async (was) => {
+    const me = ++run.current; setBusy(was.video ? "Reading the video's description. This can take half a minute…" : "Reading the page. This can take half a minute…");
     try {
-      const p = await readPage(was.url); if (run.current !== me) return;
-      show([...was.parts, { text: p.title, weight: 1.5 }, { text: p.text, weight: 1 }], { ...was, title: was.title || p.title, read: true, note: "" });
-    } catch { if (run.current === me) setState({ ...was, read: true, note: "The reader service couldn't open it. Copy the video's description or the page's text and paste it above instead." }); }
+      const p = await readPage(was.url, was.video); if (run.current !== me) return;
+      const product = !was.video && /\/(products?|dp|gp\/product|item|p)\//i.test(new URL(was.url).pathname);   // the rest of a product page is about other products
+      show({ ...was.src, title: was.src.title || p.title, text: product ? "" : p.text, page: !was.video }, { ...was, title: was.title || p.title, read: true, note: "" });
+    } catch { if (run.current === me) setState((x) => ({ ...x, failed: true, note: was.video ? "The description couldn't be read. Open it in YouTube, copy its text and paste it above." : "The page couldn't be read. Copy its text and paste it above." })); }
     if (run.current === me) setBusy("");
   };
   useEffect(() => { if (first) look(first); }, []);
   const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) { setText(t); look(t); } } catch { const el = document.getElementById("vf-link"); if (el) el.focus(); } };
-  const s = state, none = s && !s.items.length && !s.chips.length && !s.links.length;
+  const s = state, main = s ? s.cited.filter((c) => c.how !== "gear") : [], gear = s ? s.cited.filter((c) => c.how === "gear") : [], none = s && !main.length && !s.items.length;
+  const inCatalog = (item, why) => <li key={item.id}>
+    <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} exportMode={prefs.externalImgMode} /></button>
+    <div><b>{item.name}</b><p><span>{eur(item.priceEur)}</span> <LandedNote item={item} prefs={prefs} /></p><p className="vf-fine">{why} · {item.merchant}</p></div>
+    <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>;
+  const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}</div></li>;
   return <Sheet title="Find from a link" onClose={onClose}>
     <p>Paste a YouTube video or Short, any other link, or a video's description.</p>
     <textarea id="vf-link" className="vf-paste" rows="3" aria-label="Link or text" placeholder="https://youtube.com/shorts/…" maxLength={60000} value={text} onChange={(e) => setText(e.target.value)} />
-    <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find gadgets</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
-    <div role="status" className="vf-find-out">{busy && <p className="vf-fine">{busy}</p>}
+    <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find products</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
+    {!s && !busy && <p className="vf-fine">Links are opened by Jina Reader (r.jina.ai), a free public service that sends back the page's text. It sees the link, so don't use private ones. It isn't an AI chat and costs nothing.</p>}
+    <div role="status" className="vf-find-out">
       {s && s.title && <p className="vf-heard"><b>{s.title}</b>{s.by && <small>{s.by}</small>}</p>}
+      {busy && <p className="vf-fine">{busy}</p>}
       {s && s.note && <p className="vf-warn">{s.note}</p>}
-      {s && none && !s.note && <p>No gadget is named {s.read ? "in the text either" : s.page === "YouTube" ? "in the title" : s.url ? "in the link" : "in that text"}.</p>}</div>
-    {s && s.items.length > 0 && <><h4>In the catalog</h4><ul className="vf-wish">{s.items.map(({ item, why, close }) => <li key={item.id}>
-      <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} exportMode={prefs.externalImgMode} /></button>
-      <div><b>{item.name}</b><p><span>{eur(item.priceEur)}</span> <LandedNote item={item} prefs={prefs} /></p><p className="vf-fine">{close ? "Similar to" : "Matched"} “{clip(why, 44)}” · {item.merchant}</p></div>
-      <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>)}</ul></>}
+      {s && none && !s.note && !busy && <p>{s.video ? "Neither the title nor the description names a product." : s.url ? "This page doesn't list a product I can recognise." : "No product is named in that text."}</p>}</div>
+    {main.length > 0 && <><h4>{main.length === 1 ? "Cited product" : `${main.length} cited products`}</h4><ul className="vf-wish">{main.map((c) => (c.item ? inCatalog(c.item, `Cited as “${clip(c.name, 44)}”`) : elsewhere(c)))}</ul>
+      {main.some((c) => !c.item) && <p className="vf-fine">Products without a price aren't in the catalog. Their links come from the video or page; Voltflow hasn't checked those shops.</p>}</>}
+    {s && s.items.length > 0 && <><h4>{main.length ? "Also named, in the catalog" : "Named, in the catalog"}</h4><ul className="vf-wish">{s.items.map((f) => inCatalog(f.item, f.score >= 100 ? "Its shop link" : s.video ? "Named in the video" : s.url ? "Named on the page" : "Named in the text"))}</ul></>}
+    {s && !busy && s.maybe.length > 0 && <><h4>Not sure, but similar</h4><ul className="vf-wish">{s.maybe.map((f) => inCatalog(f.item, `Similar to “${clip(f.why, 44)}”`))}</ul></>}
     {s && s.chips.length > 0 && <><h4>Boards and chips named</h4><div className="vf-row">{s.chips.map((c) => { const n = countFor(c); return n ? <Btn key={c} onClick={() => onSearch(c)}>{c}<small>{n} in catalog</small></Btn> : <span key={c} className="vf-badge dim">{c}</span>; })}</div></>}
-    {s && s.links.length > 0 && <><h4>Shop links in the text</h4><ul className="vf-links">{s.links.map((l) => <li key={l.url}><OutLink href={l.url}>{/[a-z]{3,} .*[a-z]{3}/i.test(l.words) ? l.words : `Open the link at ${l.host}`}</OutLink><small>{l.host}</small></li>)}</ul><p className="vf-fine">These come from the video or page. Voltflow hasn't checked these shops.</p></>}
-    {s && s.url && !s.read && !busy && <><h4>{none ? "Look further" : "Not the right one?"}</h4><Btn icon={Globe} onClick={more}>{s.page === "YouTube" ? "Read the description too" : "Read the whole page"}</Btn>
-      <p className="vf-fine">This sends the link to Jina Reader (r.jina.ai), a free public service that opens the page and returns its text. It isn't an AI chat and costs nothing.</p></>}
-    {s && s.title && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(s.title.slice(0, 120) + " buy")}>Search the web for this title</OutLink></p>}
-    <p className="vf-fine">It reads words, not pictures: a gadget that is only shown, never named, can't be recognised.</p>
+    {gear.length > 0 && <><h4>What it was filmed with</h4><ul className="vf-wish">{gear.map((c) => (c.item ? inCatalog(c.item, `Cited as “${clip(c.name, 44)}”`) : elsewhere(c)))}</ul></>}
+    {s && s.failed && !busy && <Btn icon={RefreshCw} onClick={() => { const { failed, note, ...was } = s; setState({ ...was, note: "" }); more({ ...was, note: "" }); }}>Try reading it again</Btn>}
+    {s && s.title && !busy && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(s.title.slice(0, 120) + " buy")}>Search the web for this title</OutLink></p>}
+    <p className="vf-fine">It reads the title, description and lists. It can't see or hear the video, so a product that is only shown or spoken is missed.</p>
   </Sheet>;
 }
 
@@ -897,7 +910,7 @@ function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, o
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Find from a link asks YouTube for a video's title, and uses Jina Reader only if you tap to read more. Removing the app deletes your data, so export the wishlist now and then.</p>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so export the wishlist now and then.</p>
   </Sheet>;
 }
 const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -1391,7 +1404,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
-.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
 .vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}

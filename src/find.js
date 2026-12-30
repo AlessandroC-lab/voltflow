@@ -18,10 +18,10 @@ export function urlWords(u) {
   return path.split("/").filter((p) => /[a-z]{3}/i.test(p) && !/^(products?|collections?|dp|gp|item|items|shop|store|p|en|it|de|watch|shorts|reel|reels|video|blog|posts?|html?)$/i.test(p) && !/^[\w-]{11}$/.test(p)).map((p) => p.replace(/\.html?$/i, "").replace(/[-_+]+/g, " ")).join("\n");
 }
 
-const norm = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f™®©]/g, "")
+export const norm = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f™®©]/g, "")
   .replace(/\besp ?-?32[- ]?(s\d|c\d+|h2|p4)/g, "esp32$1").replace(/\b([b-hj-z])-(?=[a-z0-9]{2})/g, "$1")
   .replace(/\bt (?=(deck|beam|echo|display|embed|watch|pager|dongle|lora|qt)\b)/g, "t").replace(/\brg (?=\d)/g, "rg");
-const split = (s) => norm(s).match(/[a-z0-9]+(?:\.\d+)?/g) || [];
+export const split = (s) => norm(s).match(/[a-z0-9]+(?:\.\d+)?/g) || [];
 /* The part of a listing's name that says what it is, without the sales talk after it. */
 const coreOf = (name) => { const c = name.split(/\s[-–—|]\s|[:(,|–—]|\s(?:with|for|per|compatible)\s/i).find((x) => split(x).length) || name; return [...new Set(split(c))].slice(0, 9); };
 const PLAIN = new Set("your you our we us i its are be do did can will what which why when where not no more most just only every all any over under vs or by at as if so up out off the a an and of in on to my with for from this that is it new best pro mini max plus lite kit set board module development wireless bluetooth portable smart retro game console handheld gaming usb type black white red blue green gold silver case light lamp speaker keyboard mouse display screen sensor video review unboxing build project diy how make made top cool tech gadget gadgets watch camera audio home power fast charger magnetic classic original super ultra air one two three first world design color colour open wired ear earbuds headphones earphones true small big easy free music sound digital electronic system version edition device control remote starter station weather photo frame temperature handle play player tool tools work working battery power supply button buttons motion inside outside street city night day time clock key keys heart body space star water plant garden kitchen desk table book music voice phone card cards box stick ring pocket".split(" "));
@@ -36,7 +36,9 @@ export function buildIndex(items) {
     const m = String(r.item.mpn || "").toLowerCase(); if (m.length >= 6 && /\d/.test(m) && /[a-z]/.test(m)) sku.set(m, r);
     try { const u = new URL(r.item.url); link.set(u.hostname.replace(/^www\./, "") + u.pathname.toLowerCase(), r); } catch { /* no address */ }
   }
-  return { by, sku, link };
+  const n = new Map(); items.forEach((i) => n.set(i.brand, (n.get(i.brand) || 0) + 1));
+  const brands = new Set([...n].filter((x) => x[1] > 1).map((x) => split(x[0])).filter((x) => x.length === 1 && x[0].length > 2 && !PLAIN.has(x[0])).map((x) => x[0]));
+  return { by, sku, link, brands };
 }
 
 const CHIPS = [
@@ -46,7 +48,7 @@ const CHIPS = [
   [/\barduino (uno r4|uno q|uno|nano|mega|micro|leonardo|giga)\b/gi, (m) => "Arduino " + m[1].toLowerCase().replace(/\b[a-z]/g, (x) => x.toUpperCase())],
   [/\bmeshtastic\b/gi, () => "Meshtastic"], [/\bflipper zero\b/gi, () => "Flipper Zero"],
 ];
-const unwrap = (raw) => { try { let u = new URL(raw.replace(/[.,;:!?*_]+$/, "").replace(/^http:/i, "https:")); if (/(^|\.)youtube\.com$/.test(u.hostname) && u.pathname === "/redirect" && u.searchParams.get("q")) u = new URL(u.searchParams.get("q").replace(/^http:/i, "https:")); return u.protocol === "https:" && u.hostname.includes(".") ? u : null; } catch { return null; } };
+export const unwrap = (raw) => { try { let u = new URL(raw.replace(/[.,;:!?*_]+$/, "").replace(/^http:/i, "https:")); if (/(^|\.)youtube\.com$/.test(u.hostname) && u.pathname === "/redirect" && u.searchParams.get("q")) u = new URL(u.searchParams.get("q").replace(/^http:/i, "https:")); return u.protocol === "https:" && u.hostname.includes(".") ? u : null; } catch { return null; } };
 const SHOPLIKE = /(^|\.)(amzn\.(to|eu)|a\.co|amazon\.[a-z.]+|aliexpress\.(com|us)|ebay\.[a-z.]+|banggood\.com|adafruit\.com|sparkfun\.com|seeedstudio\.com|dfrobot\.com|waveshare\.com|tindie\.com|pololu\.com|digikey\.[a-z.]+|mouser\.[a-z.]+|kickstarter\.com|crowdsupply\.com|temu\.com)$/;
 
 /* parts: [{ text, weight }], the title first. Returns the gadgets found, chips and boards named, and shop links. */
@@ -88,10 +90,22 @@ export async function youtubeTitle(id) {
   if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
   const j = await r.json(); return { title: String(j.title || "").slice(0, 300), by: String(j.author_name || "").slice(0, 100) };
 }
-/* A public service that opens the page and sends back its text. It learns the link, so it is used only when asked for. */
-export async function readPage(url) {
-  const r = await fetch("https://r.jina.ai/" + url, { signal: AbortSignal.timeout(40000), credentials: "omit", referrerPolicy: "no-referrer", headers: { Accept: "text/plain" } });
+/* A public service that opens the page and sends back its text. It learns the link. For YouTube only the description is asked for,
+   so the titles of suggested videos and the comments don't count as something the video names. */
+const ask = async (url, headers) => {
+  const r = await fetch("https://r.jina.ai/" + url, { signal: AbortSignal.timeout(40000), credentials: "omit", referrerPolicy: "no-referrer", headers: { Accept: "text/plain", ...headers } });
   if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
   const t = (await r.text()).slice(0, 200000), body = t.split(/^Markdown Content:\s*$/m).slice(1).join("\n") || t;
-  return { title: ((t.match(/^Title:\s*(.+)$/m) || [])[1] || "").replace(/ - YouTube$/, "").slice(0, 300), text: body.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").slice(0, 60000) };
+  return { title: ((t.match(/^Title:\s*(.+)$/m) || [])[1] || "").replace(/ - YouTube$/, "").slice(0, 300), text: body.slice(0, 60000) };
+};
+/* Cuts a whole YouTube page down to the description. */
+export function descriptionOf(text) {
+  const start = text.search(/^.*\b[\d.,]+[KMB]?\s+views\b.*$/im), from = start < 0 ? text : text.slice(start).replace(/^.*\n?/, "");
+  const end = from.search(/^\W*(show less|show more|transcript|follow along using the transcript|show transcript|[\d.,]+[KMB]?\s+comments?|comments|up next|key moments|view all)\b.*$/im);
+  return end > 60 ? from.slice(0, end) : from.slice(0, 9000);
+}
+export async function readPage(url, youtube) {
+  if (!youtube) return ask(url);
+  try { const p = await ask(url, { "X-Target-Selector": "#description-inline-expander", "X-Timeout": "20" }); if (p.text.trim().length > 20) return p; } catch (e) { if (/^4(01|02|03|29|51)$/.test(e.status)) throw e; }
+  const p = await ask(url); return { ...p, text: descriptionOf(p.text) };
 }
