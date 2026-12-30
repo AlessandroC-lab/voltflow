@@ -44,6 +44,8 @@ const ORIGINS = {
   eu_ddp: { label: "EU DDP", note: "Taxes and duties prepaid at checkout", cls: "ok" },
   non_eu: { label: "Non-EU Direct", note: "Import fees may apply", cls: "warn" },
 };
+/* Without built-in names such as "constructor", so only the entries above count as known. */
+Object.setPrototypeOf(CATS, null); Object.setPrototypeOf(ORIGINS, null);
 /* ───────────── Pure helpers ───────────── */
 const eur = (n) => "€" + Number(n).toFixed(2);
 const cap = (n) => "€" + (Number.isInteger(n) ? n : n.toFixed(2));
@@ -73,18 +75,18 @@ function effectiveMaxPrice(item, includeEuFees, vatMode = "full") {
 /* The one gate every outside object passes: live results, stored items and imports. */
 function validateGadget(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const str = (v, n, d = "") => (typeof v === "string" || typeof v === "number" ? clip(String(v).replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), n) || d : d);
+  const str = (v, n, d = "") => (typeof v === "string" || typeof v === "number" ? clip(String(v).slice(0, 2000).replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), n) || d : d);
   const name = str(raw.name, 120);
-  const price = typeof raw.priceEur === "number" ? raw.priceEur : parseFloat(raw.priceEur);
+  const price = /^(number|string)$/.test(typeof raw.priceEur) ? Math.round(Number(raw.priceEur) * 100) / 100 : NaN;
   const url = httpsUrl(raw.url);
-  if (!name || !Number.isFinite(price) || price <= 0 || !url || !CATS[raw.category]) return null;
+  if (!name || !(price > 0 && price <= 100000) || !url || !CATS[raw.category]) return null;
   const host = url.hostname.replace(/^www\./, "");
   const origin = ORIGINS[raw.originZone] ? raw.originZone : "non_eu";
   const s = raw.specs && typeof raw.specs === "object" ? raw.specs : {};
   return {
     id: str(raw.id, 100) || slug(name),
     name, brand: str(raw.brand, 40, "Unbranded"), mpn: str(raw.mpn, 50) || null, category: raw.category,
-    priceEur: Math.round(price * 100) / 100, priceNote: str(raw.priceNote, 100, "Check VAT and shipping at the shop"),
+    priceEur: price, priceNote: str(raw.priceNote, 100, "Check VAT and shipping at the shop"),
     originZone: origin, ...(raw.rated > 0 && raw.rated <= 5 ? { rated: +raw.rated } : {}), merchant: str(raw.merchant, 40, host), url: url.href,
     imageUrl: hostOf(raw.imageUrl) === "cdn.shopify.com" ? raw.imageUrl : null,
     fetchedAt: str(raw.fetchedAt, 30), hook: str(raw.hook, 110),
@@ -100,7 +102,7 @@ function validateSaved(raw) {
   if (!g) return null;
   const photo = typeof raw.photo === "string" && raw.photo.length < 400000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw.photo) ? raw.photo : null;
   const at = Number(raw.savedAt);
-  return { ...g, savedPrice: Number.isFinite(raw.savedPrice) && raw.savedPrice > 0 ? raw.savedPrice : g.priceEur, savedAt: Number.isFinite(at) && at > 0 ? at : Date.now(), note: typeof raw.note === "string" ? raw.note.slice(0, 1000) : "", list: listName(raw.list), photo };
+  return { ...g, savedPrice: Number.isFinite(raw.savedPrice) && raw.savedPrice > 0 ? raw.savedPrice : g.priceEur, savedAt: at > 0 && at <= Date.now() + 864e5 ? at : Date.now(), note: typeof raw.note === "string" ? raw.note.slice(0, 1000) : "", list: listName(raw.list), photo };
 }
 function validatePrefs(p) {
   if (!p || typeof p !== "object") return null;
@@ -199,7 +201,7 @@ async function copyText(text) {
   } catch { return false; }
 }
 function toCsv(list, fees) {
-  const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const cell = (v) => { let s = String(v ?? ""); if (/^\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const rows = list.map((i) => { const l = landed(i, fees); return [i.name, i.brand, i.mpn, i.category, i.priceEur.toFixed(2), l.low.toFixed(2), l.high.toFixed(2), i.originZone, i.merchant, i.url, i.fetchedAt, new Date(i.savedAt).toISOString(), i.list, i.note].map(cell).join(","); });
   return ["name,brand,mpn,category,price_eur,landed_low_eur,landed_high_eur,origin,merchant,url,price_checked,saved_at,list,note", ...rows].join("\r\n");
 }
@@ -714,7 +716,7 @@ function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor })
 /* ───────────── Explore: gifts, comparison, lists, orders per shop, taste ───────────── */
 const PERSON_ICONS = { music: Music, gamer: Gamepad2, desk: Laptop, travel: Plane, home: Home, photo: Camera, learn: GraduationCap, maker: Wrench };
 const GIFT_BUDGETS = [25, 50, 100, 150, 200], LIST_IDEAS = ["Desk setup", "Next project", "Gifts", "Someday"];
-const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low); };
+const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low) + (l.kind === "tariff" ? " + duty" : ""); };
 const Thumb = ({ item, prefs, onOpen }) => <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} photo={item.photo} exportMode={prefs.externalImgMode} /></button>;
 
 function ExploreSheet({ compared, saved, lists, go, onClose }) {
@@ -749,7 +751,7 @@ function GiftSheet({ items, prefs, cost, savedById, onClose, onOpen, onWish }) {
         <button type="button" className={"vf-icon" + (saved ? " saved" : "")} aria-pressed={saved} aria-label={`${saved ? "Remove" : "Save"} ${i.name}`} onClick={() => onWish(i)}><Icon as={Heart} size={19} fill={saved ? "currentColor" : "none"} /></button></li>; })}</ul>
       <div className="vf-row">{total > 10 && <Btn icon={Shuffle} className="main" onClick={() => setPage(page + 1)}>Show others</Btn>}
         {total < 10 && next && <Btn className={total ? "" : "main"} onClick={() => pick(setBudget, next)}>Try up to €{next}</Btn>}</div>
-      {list.length > 0 && <p className="vf-fine">Tap a photo to see more. Check the delivery time at the shop before a birthday.</p>}</>}
+      {list.length > 0 && <p className="vf-fine">Tap a photo to see more. Above €150 from outside the EU, normal duty is extra. Check the delivery time at the shop before a birthday.</p>}</>}
   </Sheet>;
 }
 
@@ -760,7 +762,7 @@ function CompareSheet({ list, prefs, wishlist, pool, savedById, onClose, onOpen,
   const full = (i) => effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode), low = Math.min(...list.map(full));
   const val = (v) => (v && v !== "—" ? v : "Not stated");
   const rows = [
-    ["Full cost, est.", (i) => <><strong>{fullPrice(i, prefs)}</strong>{list.length > 1 && full(i) === low && <em>Cheapest</em>}</>, () => true],
+    ["Full cost, est.", (i) => <><strong>{fullPrice(i, prefs)}</strong>{list.length > 1 && full(i) === low && landed(i, prefs.includeEuFees).kind !== "tariff" && <em>Cheapest</em>}</>, () => true],
     ["Shop price", (i) => eur(i.priceEur), () => true],
     ["Ships from", (i) => <>{ORIGINS[i.originZone].label}<small>{ORIGINS[i.originZone].note}</small></>, () => true],
     ["Shop", (i) => <>{i.merchant}{i.rated > 0 && <small>Rated {i.rated}/5</small>}</>, () => true],
@@ -850,7 +852,7 @@ function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onCl
   const sum = list.reduce((a, i) => { const l = landed(i, prefs.includeEuFees); return { b: a.b + i.priceEur, lo: a.lo + l.low, hi: a.hi + l.high, t: a.t || l.kind === "tariff" }; }, { b: 0, lo: 0, hi: 0, t: false });
   const json = () => JSON.stringify({ app: "voltflow", version: 1, exportedAt: new Date().toISOString(), items: list }, null, 2);
   const save = async (name, text, mime) => { try { await saveFile(name, text, mime); } catch { toast("The file wasn't saved. Try Copy JSON instead."); } };
-  const read = (f) => { const fr = new FileReader(); fr.onload = () => onImport(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
+  const read = (f) => { if (f.size > 12e6) { toast("That file is too big to be a Voltflow wishlist."); return; } const fr = new FileReader(); fr.onload = () => onImport(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
   const choose = (l) => { setPicked(l); setMaking(false); setNaming(null); };
   return <Sheet title={`Wishlist (${all.length})`} onClose={onClose}>
     {all.length > 0 && <>
@@ -1099,6 +1101,7 @@ export default function VoltFlow() {
     let raw; try { raw = JSON.parse(text); } catch { toast("That file isn't valid JSON."); return; }
     const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.items) ? raw.items : null;
     if (!arr) { toast("No wishlist found in that file."); return; }
+    if (arr.length > 2000) { toast("That file has more than 2,000 gadgets, so it wasn't imported."); return; }
     const good = arr.map(validateSaved).filter(Boolean), have = new Set(latest.current.wishlist.map((w) => w.id));
     const fresh = good.filter((g) => !have.has(g.id) && have.add(g.id));
     setWishlist((w) => [...w, ...fresh]);
