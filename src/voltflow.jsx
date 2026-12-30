@@ -5,7 +5,7 @@ import {
   Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff,
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, findProducts, youtubeTitle, readPage } from "./find.js";
-import { PEOPLE, giftIdeas, tasteOf, turns, basketOf } from "./explore.js";
+import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
 const MAX_SEEN = 8000;
@@ -34,7 +34,7 @@ const CATS = {
   audio: { label: "Earphones", hue: 198, icon: Headphones, variant: "iem_audio" },
   arduino_pico: { label: "Arduino / Pico", hue: 44, icon: Zap, variant: "board_usb" },
   displays_hid: { label: "Displays / HID", hue: 226, icon: Monitor, variant: "display_epaper" },
-  tools_robotics: { label: "Tools / Robotics", hue: 18, icon: Wrench, variant: "tool_module" },
+  tools_robotics: { label: "Sensors / Tools", hue: 18, icon: Wrench, variant: "tool_module" },
 };
 const CAT_IDS = Object.keys(CATS);
 const VARIANTS = ["board_compact", "board_usb", "lora_node", "iem_audio", "display_epaper", "dial_hmi", "tool_module", "speaker", "lamp", "gadget"];
@@ -142,21 +142,19 @@ function mixShops(list) {
   list.forEach((i) => { total[i.merchant] = (total[i.merchant] || 0) + 1; });
   return list.map((i) => [((nth[i.merchant] = (nth[i.merchant] || 0) + 1) - 0.5) / Math.sqrt(total[i.merchant]) + (hash(i.id) % 97) / 400, i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 }
-/* Earphones: everyday wireless ones and wired ones alternate, so one kind never fills the start. */
-const takeTurns = (g) => { const a = g.filter((i) => /Bluetooth/.test(i.specs.connectivity)), b = g.filter((i) => !a.includes(i)), out = []; for (let n = 0; n < Math.max(a.length, b.length); n++) { if (a[n]) out.push(a[n]); if (b[n]) out.push(b[n]); } return out; };
 function rank(items, seenIds, tags, wishlist, salt, taste = DEFAULT_EXTRA) {
   const saw = new Set(seenIds), liked = {}, disliked = {}, more = new Set(taste.more);
   wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
   tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
   const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) + (more.has(i.brand) ? 0.5 : 0) - (saw.has(i.id) ? 10 : 0); };
-  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops).map((g, n) => (CAT_IDS[n] === "audio" ? takeTurns(g) : g))
+  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops).map((g, n) => (CAT_IDS[n] === "audio" ? earTurns(g) : g))
     .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" && !(taste.cats.cool_tech < 0) ? turns(g, 1).flatMap((x) => turns(x, taste.cats.cool_tech)) : turns(g, taste.cats[CAT_IDS[n]] || 0, n)));   // everyday tech gets two turns per round
   const out = [], n = Math.max(0, ...groups.map((g) => g.length));
   for (let r = 0; r < n; r++) for (const g of groups) if (g[r]) out.push(g[r]);
   return [...out.filter((i) => !saw.has(i.id)), ...out.filter((i) => saw.has(i.id))];
 }
 const words = (s) => s.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
-const haystack = (i) => `${i.name} ${i.brand} ${i.mpn || ""} ${i.merchant} ${CATS[i.category].label} ${Object.values(i.specs).join(" ")} ${i.hook}`.toLowerCase();
+const haystack = (i) => `${i.name} ${i.brand} ${i.mpn || ""} ${i.merchant} ${CATS[i.category].label} ${earKind(i) || ""} ${Object.values(i.specs).join(" ")} ${i.hook}`.toLowerCase();
 function similarTo(item, items) {
   const chip = new Set(words(item.specs.chipOrDriver)), name = new Set(words(item.name)), con = new Set(words(item.specs.connectivity));
   const hits = (set, text, w) => words(text).reduce((n, x) => n + (set.has(x) ? w : 0), 0);
@@ -555,6 +553,7 @@ function Badges({ item }) {
   const o = ORIGINS[item.originZone], cat = CATS[item.category];
   return <div className="vf-badges">
     <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
+    {earKind(item) && <span className="vf-badge kind">{earKind(item)}</span>}
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
     {item.rated > 0 && <span className="vf-badge warn" title="Trustpilot average of the shop's own store">Shop rated {item.rated}/5</span>}
     {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
@@ -1329,6 +1328,7 @@ const CSS = `
 .vf-badges{display:flex;flex-wrap:wrap;gap:6px}
 .vf-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;font-weight:700;padding:6px 10px;border-radius:20px;border:1px solid transparent}.vf-badge.cat{background:hsl(var(--hue,158) 92% 76%);color:hsl(var(--hue,158) 60% 10%)}
 .vf-badge.ok{background:#ffffff1c;color:#fff}
+.vf-badge.kind{border:1px solid rgba(255,255,255,.45)}
 .vf-badge.warn{border-color:#fbbf24a0;color:#fcd34d}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
 .vf-info h2{font-family:var(--title);font-size:clamp(25px,3.2vh + 7px,38px);line-height:1.02;letter-spacing:.002em;text-wrap:balance;font-weight:700;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;flex:none}
 .vf-info h2.long{font-size:clamp(22px,2.6vh + 5px,31px)}

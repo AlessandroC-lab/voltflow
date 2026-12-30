@@ -55,3 +55,19 @@ export function basketOf(list, shipping, fees) {
   const add = (k) => shops.reduce((a, s) => a + (s[k] || 0), 0);
   return { shops, goods: add("goods"), low: add("low"), high: add("high"), ship: add("ship"), unknown: shops.filter((s) => s.ship === null).length, over: shops.some((s) => s.over) };
 }
+
+/* The four kinds in the earphones category, told apart by name. */
+export const EAR_KINDS = ["Headphones", "Wireless in-ear", "Open-ear", "Wired in-ear"];
+export function earKind(i) {
+  if (i.category !== "audio") return null;
+  const n = i.name, air = /Bluetooth|Wireless/.test(i.specs.connectivity);
+  if (air && /open.?ear|clip|ear.?hooks|aerofit|\bOWS\b|\bpill ?2?\b/i.test(n)) return "Open-ear";
+  if (/headphones?\b|headsets?\b/i.test(n) && !/in-?ear|\biems?\b|earphones?|earbuds?/i.test(n)) return "Headphones";
+  return air ? "Wireless in-ear" : "Wired in-ear";
+}
+/* Kinds take turns, so no single one fills the start. */
+export function earTurns(list) {
+  const by = EAR_KINDS.map((k) => list.filter((i) => earKind(i) === k)), out = [];
+  for (let n = 0; out.length < list.length; n++) for (const g of by) if (g[n]) out.push(g[n]);
+  return out;
+}
