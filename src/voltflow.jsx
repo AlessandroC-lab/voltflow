@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
 import {
   Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
-  ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle,
+  ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
 } from "lucide-react";
 
 /* ───────────── Editable constants ───────────── */
@@ -23,17 +23,19 @@ const DEFAULT_PREFS = {
 };
 
 const CATS = {
+  cool_tech: { label: "Cool Tech", icon: Sparkles, variant: "gadget" },
   esp32: { label: "ESP32", icon: Cpu, variant: "board_compact" },
   lora_rf: { label: "LoRa / RF", icon: Radio, variant: "lora_node" },
-  audio: { label: "Audio", icon: Headphones, variant: "iem_audio" },
+  audio: { label: "Earphones", icon: Headphones, variant: "iem_audio" },
   arduino_pico: { label: "Arduino / Pico", icon: Zap, variant: "board_usb" },
   displays_hid: { label: "Displays / HID", icon: Monitor, variant: "display_epaper" },
   tools_robotics: { label: "Tools / Robotics", icon: Wrench, variant: "tool_module" },
 };
 const CAT_IDS = Object.keys(CATS);
-const VARIANTS = ["board_compact", "board_usb", "lora_node", "iem_audio", "display_epaper", "dial_hmi", "tool_module"];
+const VARIANTS = ["board_compact", "board_usb", "lora_node", "iem_audio", "display_epaper", "dial_hmi", "tool_module", "speaker", "lamp", "gadget"];
 const ORIGINS = {
   eu_stock: { label: "EU Stock", note: "No extra import fee", cls: "ok" },
+  eu_store: { label: "EU Store", note: "No import fee expected", cls: "ok" },
   eu_ddp: { label: "EU DDP", note: "Taxes and duties prepaid at checkout", cls: "ok" },
   non_eu: { label: "Non-EU Direct", note: "Import fees may apply", cls: "warn" },
 };
@@ -129,7 +131,8 @@ function rank(items, seenIds, tags, wishlist, salt) {
   wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
   tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
   const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) - (saw.has(i.id) ? 10 : 0); };
-  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops);
+  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops)
+    .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" ? [g.filter((_, i) => i % 2 === 0), g.filter((_, i) => i % 2)] : [g]));   // everyday tech gets two turns per round
   const out = [], n = Math.max(0, ...groups.map((g) => g.length));
   for (let r = 0; r < n; r++) for (const g of groups) if (g[r]) out.push(g[r]);
   return [...out.filter((i) => !saw.has(i.id)), ...out.filter((i) => saw.has(i.id))];
@@ -428,7 +431,43 @@ function Tool({ item, r, c, chip }) {
   </g>;
 }
 
-const DRAW = { board_compact: BoardCompact, board_usb: BoardUsb, lora_node: LoraNode, iem_audio: IemAudio, display_epaper: Epaper, dial_hmi: Dial, tool_module: Tool };
+/* Everyday tech */
+const TINT = ["#2f6f8f", "#8a4b6d", "#54606b", "#3f7a5a", "#9a6a34"];
+function Speaker({ item, r }) {
+  const c = TINT[Math.floor(r() * TINT.length)];
+  return <g>
+    <ellipse cx="200" cy="232" rx="128" ry="9" fill="#000" opacity=".45" />
+    <path d="M150 34q50 -34 100 0" fill="none" stroke="#8d98a3" strokeWidth="9" strokeLinecap="round" />
+    <rect x="76" y="32" width="248" height="196" rx="46" fill={c} /><rect x="86" y="42" width="228" height="176" rx="38" fill="#14191e" />
+    {range(9).flatMap((y) => range(12).map((x) => <circle key={x + "-" + y} cx={106 + x * 17.1} cy={58 + y * 18} r="2.4" fill="#2c353d" />))}
+    <circle cx="150" cy="130" r="50" fill="#20272d" stroke="#46525c" strokeWidth="5" /><circle cx="150" cy="130" r="20" fill="#3b4650" /><circle cx="150" cy="130" r="35" fill="none" stroke="#2f3942" strokeWidth="3" />
+    <circle cx="256" cy="106" r="28" fill="#20272d" stroke="#46525c" strokeWidth="4" /><circle cx="256" cy="106" r="10" fill="#3b4650" />
+    <rect x="222" y="160" width="68" height="24" rx="12" fill="#0b0e12" />{range(4).map((i) => <circle key={i} cx={236 + i * 13} cy="172" r="3.5" fill={i < 3 ? GRN : "#33404a"} />)}
+    <path d="M56 104q-18 26 0 52M40 90q-28 40 0 80M344 104q18 26 0 52M360 90q28 40 0 80" fill="none" stroke={GRN} strokeWidth="3" strokeLinecap="round" opacity=".7" />
+  </g>;
+}
+function Lamp({ item, r }) {
+  const hues = [["#f59e0b", "#fde68a"], ["#34d399", "#a7f3d0"], ["#f472b6", "#fbcfe8"], ["#60a5fa", "#bfdbfe"]], [a, b] = hues[Math.floor(r() * hues.length)];
+  return <g>
+    {[112, 86, 62].map((q, i) => <circle key={q} cx="200" cy="106" r={q} fill={a} opacity={0.07 + i * 0.05} />)}
+    <path d="M200 40a60 60 0 0 0 -36 108q12 10 12 26h48q0 -16 12 -26a60 60 0 0 0 -36 -108Z" fill={b} /><path d="M200 40a60 60 0 0 0 -36 108q12 10 12 26h24Z" fill={a} opacity=".45" />
+    <path d="M184 172v-44l16 14 16 -14v44" fill="none" stroke="#7c4a10" strokeWidth="3.5" strokeLinejoin="round" />
+    <rect x="174" y="174" width="52" height="42" rx="5" fill="#9aa5b0" />{range(3).map((i) => <path key={i} d={`M172 ${184 + i * 11}l56 -5`} stroke="#5c6872" strokeWidth="4" />)}<path d="M186 216h28l-7 12h-14Z" fill="#33404a" />
+  </g>;
+}
+function Gadget({ item, r }) {
+  const c = TINT[Math.floor(r() * TINT.length)], n = 55 + Math.floor(r() * 40);
+  return <g>
+    <ellipse cx="200" cy="236" rx="96" ry="8" fill="#000" opacity=".45" />
+    <rect x="128" y="22" width="144" height="212" rx="26" fill="#c9d2da" /><rect x="128" y="22" width="72" height="212" rx="26" fill="#dfe5ea" /><rect x="138" y="32" width="124" height="192" rx="18" fill="#14191e" />
+    <rect x="150" y="46" width="100" height="92" rx="12" fill={c} opacity=".35" /><circle cx="200" cy="92" r="33" fill="none" stroke="#2c353d" strokeWidth="8" />
+    <circle cx="200" cy="92" r="33" fill="none" stroke={GRN} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${(n / 100) * 207} 207`} transform="rotate(-90 200 92)" />
+    <path d="M204 74l-15 21h11l-4 15 15 -21h-11Z" fill="#fff" />
+    <circle cx="200" cy="172" r="17" fill="#232b32" stroke="#46525c" strokeWidth="3" /><circle cx="200" cy="172" r="5" fill={GRN} /><rect x="176" y="204" width="48" height="6" rx="3" fill="#33404a" />
+  </g>;
+}
+
+const DRAW = { board_compact: BoardCompact, board_usb: BoardUsb, lora_node: LoraNode, iem_audio: IemAudio, display_epaper: Epaper, dial_hmi: Dial, tool_module: Tool, speaker: Speaker, lamp: Lamp, gadget: Gadget };
 const Blueprint = React.memo(function Blueprint({ item }) {
   const seedN = hash(item.id), r = rng(seedN), Draw = DRAW[item.svgVariant];
   return <svg className="vf-svg" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Illustrative schematic of ${item.name}, not a product photo`}>
@@ -481,7 +520,7 @@ function LandedNote({ item, prefs }) {
   const l = landed(item, prefs.includeEuFees);
   if (l.kind === "fees") return <span className="vf-land">{eur(l.low)}–{eur(l.high)} landed, est.</span>;
   if (l.kind === "tariff") return <span className="vf-land">Normal tariff applies (&gt;€150)</span>;
-  return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : "no extra import fee"}</span>;
+  return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : (item.originZone === "eu_store" ? "no import fee expected" : "no extra import fee")}</span>;
 }
 
 const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on, index, total }) {
@@ -509,7 +548,7 @@ const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on
 function PreviewSheet({ item, saved, prefs, onClose, onWish, onPhoto, onSimilar }) {
   const l = landed(item, prefs.includeEuFees);
   const low = l.kind === "fees", specs = item.specs;
-  const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], ["Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], ["I/O and features", specs.ioOrFeature], ["Power", specs.power]];
+  const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], [item.category === "cool_tech" ? "Key figures" : item.category === "audio" ? "Driver" : "Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], [item.category === "cool_tech" || item.category === "audio" ? "Features" : "I/O and features", specs.ioOrFeature], ["Power", specs.power]];
   return <Sheet title="Anteprima" onClose={onClose}>
     <div className="vf-pv"><div className="vf-glow" /><Visual item={item} photo={saved && saved.photo} exportMode={prefs.externalImgMode} /></div>
     <Badges item={item} prefs={prefs} />
@@ -558,7 +597,7 @@ function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose }
   const sel = prefs.selectedCategories;
   const flip = (c) => { const n = sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c]; setPref({ selectedCategories: n.length === CAT_IDS.length ? [] : n }); };
   return <Sheet title="Search and categories" onClose={onClose}>
-    <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try esp32-c6, e-paper, CS43131" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onClose(); }} /></label>
+    <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try speaker, earbuds, esp32-c6" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onClose(); }} /></label>
     <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
       {CAT_IDS.map((c) => <button type="button" key={c} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
     <p className="vf-fine">Counts show gadgets within your budget.</p>

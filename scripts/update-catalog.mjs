@@ -10,8 +10,14 @@ const SHOPS = [
   { host: "shop.pimoroni.com", name: "Pimoroni", origin: "non_eu" },
   { host: "shop.m5stack.com", name: "M5Stack", origin: "non_eu", brand: "M5Stack" },
   { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
-  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true },
-  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true },
+  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 20 } },
+  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 20 } },
+  // Mainstream brands. "eu_store": euro prices and delivery in days, but the shop doesn't say where parcels start.
+  { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
+  { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
+  { host: "eu-store.govee.com", name: "Govee", origin: "eu_store", brand: "Govee", everyday: true },
+  { host: "eu.ugreen.com", name: "UGREEN", origin: "eu_store", brand: "UGREEN", everyday: true, caps: { cool_tech: 30 } },
+  { host: "divoom.com", name: "Divoom", origin: "non_eu", brand: "Divoom", everyday: true },
 ];
 const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 90;
 
@@ -32,7 +38,7 @@ const clip = (s, n) => { s = s.replace(/\s+/g, " ").trim(); if (s.length <= n) r
 const uniq = (a) => [...new Set(a)];
 
 // Parts, spares, print and services: never interesting on their own.
-const SKIP = /\b(e-?books?|\(pdf\)|magazine|speciale?\b|edition 20\d\d|course|corso|libro|book|gift ?card|bundle deal|t-?shirt|hoodie|sticker|stickers|mug|poster|bobina|filament|screws?|viti|standoffs?|spacers?|distanziali|heat ?sinks?|dissipatore|ventola|cooling fan|\bfan\b|eartips?|ear ?tips|ear ?pads?|earpads|earphone case|carrying case|storage (case|bag)|\bcase\b|custodia|enclosure|contenitore|cover|cavo|cables?|\bcord\b|wires?|jumpers?|alimentatore|power supply|adapter plate|microsd|micro sd|\bssd\b|nvme|sd card|memory card|schede? di memoria|batter(y|ies|ia)|lipo|holder|bracket|mount(ing)?|stand\b|staffa|supporto|strap|lanyard|spare|replacement|ricambio|connector pack|header pack|pin headers?|resistors?|capacitors?|condensator|solder wire|pre-?owned|refurbished|b-?stock|test product|warranty|shipping|membership|subscription|headphone stand|lenovo|monitor arm|\bhdmi (cable|adapter)|splitter|extension|keycaps?|switch(es)? pack|magnets?|glue|tape|tube|smart (plug|relay|switch|bulb)|level converter|level shifter|usb stick|praxiskurs|breadboard|prototyping|proto(board|shield)?|blank pcb|bare board|terminal block|motore?r? wheel|wheels?|ruote|treppiede|tripod|lens|obiettivo|programmer|chip programmato|retroilluminazione|tuning nozzle|earhooks?)\b/i;
+const SKIP = /\b(e-?books?|\(pdf\)|magazine|speciale?\b|edition 20\d\d|course|corso|libro|book|gift ?card|bundle deal|t-?shirt|hoodie|sticker|stickers|mug|poster|bobina|filament|screws?|viti|standoffs?|spacers?|distanziali|heat ?sinks?|dissipatore|ventola|cooling fan|\bfan\b|eartips?|ear ?tips|ear ?pads?|earpads|earphone case|carrying case|storage (case|bag)|\bcase\b|custodia|enclosure|contenitore|cover|cavo|cables?|\bcord\b|wires?|jumpers?|alimentatore|power supply|adapter plate|microsd|micro sd|\bssd\b|nvme|sd card|memory card|schede? di memoria|batter(y|ies|ia)|lipo|holder|bracket|mount(ing)?|stand\b|staffa|supporto|strap|lanyard|spare|replacement|ricambio|connector pack|header pack|pin headers?|resistors?|capacitors?|condensator|solder wire|pre-?owned|refurbished|b-?stock|test product|warranty|shipping|membership|mystery box|open box|subscription|headphone stand|lenovo|monitor arm|\bhdmi (cable|adapter)|splitter|extension|keycaps?|switch(es)? pack|magnets?|glue|tape|tube|smart (plug|relay|switch|bulb)|level converter|level shifter|usb stick|praxiskurs|breadboard|prototyping|proto(board|shield)?|blank pcb|bare board|terminal block|motore?r? wheel|wheels?|ruote|treppiede|tripod|lens|obiettivo|programmer|chip programmato|retroilluminazione|tuning nozzle|earhooks?)\b/i;
 const SKIP_KEEP = /\b(cardputer|e-?paper|e-?ink|synth|keypad|macro ?pad|soldering iron|sdr|expansion board|development|dev kit|dongle)\b/i;
 
 const RULES = [
@@ -41,22 +47,36 @@ const RULES = [
   ["tools_robotics", /\b(solder(ing)? (iron|station)|saldat|thermal|termocamera|camera|multimeter|oscilloscope|logic analy[sz]er|robot\w*|servo|motor|yukon|inventor|sensor\w*|sensore|breakout|imu|time.of.flight|tof|lidar|radar|gnss|gps|bme\d+|mlx\d+|vision|bench power|tweezers|screwdriver|3d scanner|plotter|laser)\b/i],
   ["arduino_pico", /\b(arduino|rp2040|rp2350|pico\b|feather|teensy|qt ?py|trinket|micro:?bit|stm32|servo 2040|circuitpython|micropython|raspberry pi)\b/i],
   ["esp32", /\b(esp32\S*|esp8266|esp-?\d\d|m5\w*|xiao|atoms?3?\w*|stamp\S*|nula|wroom)\b/i],
-  ["audio", /\b(audio|iem|earphones?|in-ear|headphones?|dac|amplifier|amp\b|speaker|synth\w*|midi|i2s|microphone|sound)\b/i],
+  ["tools_robotics", /\b(audio|earphones?|in-ear|headphones?|dac|amplifier|amp\b|speaker|synth\w*|midi|i2s|microphone|sound)\b/i],
 ];
-function categorise(title, tags, type, shop) {
-  if (shop.audio) return /\b(iems?|in-?ear|earphones?|earbuds?|monitors?|headphones?|dac|amp|amplifier|dongle|player|dap|driver|bluetooth)\b/i.test(`${title} ${type} ${tags}`) ? "audio" : null;
-  if (/\b(audio|dac|speaker|synth\w*|midi|headphones?|microphone|amplifier)\b/i.test(title) && !/thermocouple|load.cell|terminal|jack\b|sensor|strain|expander|programming dac|i2c dac|MCP47/i.test(title)) return "audio";
+// "audio" is only what goes in or on your ears. Speakers, amps and players belong to "cool_tech".
+const EAR = /\b(iems?|in-?ears?|earphones?|earbuds?|earpieces?|ear-?clips?|headphones?|headsets?|tws|open-?ear|ear-? ?hooks|aeroclip|aerofit)\b/i;
+const HIFI = /\b(dacs?|amps?|amplifiers?|decoder|preamp|player|dap|speakers?|bookshelf|turntable|streamer|receiver|transmitter)\b|dac&amp/i;
+const JUNK = /gift ?card|worry-free|warranty|shipping|\bfee\b|refurbished|mystery|exclusive|prize|specific customers|ear ?tips|\bcables?\b|\bcable for|\bhdmi\b|\bcase$|carry case|travel case|adapter|enclosure|\bcaja\b|replacement|add-?on|accessor|bundle|combo|\bkit\b|\bpack\b|\d-?pack|dust ?bag|cleaning solution|brush|filter|mopping|dustbin|water (tank|station)|bracket|stand\b|outfits|service|guard plan|other( \d+)?$|relay switch|nfc card|solar panel|satellite|surround speaker|grommet|sticker|backpack straps|ear grips|(left|right) ear|eye mask|extension|\bfor govee\b|protector|holder|mascot|stylus|\btag$/i;
+function categorise(title, tags, type, shop, body) {
+  if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
+  if (shop.audio) return HIFI.test(title) || /dac|amp|player|decoder|speaker|interface|transmitter/i.test(type) ? "cool_tech" : EAR.test(`${title} ${type}`) || /\b(monitors?|dd|ba|planar|drivers?)\b/i.test(title) ? "audio" : HIFI.test(tags) && !EAR.test(tags) ? "cool_tech" : EAR.test(tags) ? "audio" : null;
   for (const [c, re] of RULES) if (re.test(title)) return shop.name === "M5Stack" && c === "tools_robotics" && /\b(core|stick|atom|dial|paper)/i.test(title) ? "esp32" : c;
   for (const [c, re] of RULES) if (re.test(`${type} ${tags}`)) return c;
   return null;
 }
 function variantFor(cat, t) {
+  if (cat === "cool_tech") return /speaker|boom|karaoke|select 4|bookshelf/i.test(t) ? "speaker" : /light|lamp|bulb|lantern/i.test(t) ? "lamp" : "gadget";
   if (/\b(dial|knob|rotary|encoder)\b/i.test(t)) return "dial_hmi";
   return { lora_rf: "lora_node", audio: "iem_audio", displays_hid: "display_epaper", tools_robotics: "tool_module", arduino_pico: "board_usb", esp32: "board_compact" }[cat];
 }
 
 const CHIP = /\b(ESP32[- ]?(?:S3R?8?|S2|C[3-6]|C61|H2|P4)|ESP32(?:-PICO\S*)?|ESP8266|RP2350[AB]?|RP2040|nRF5\d{4}|STM32[A-Z]\w+|SAMD\d+|ATmega\w+|RA4M1|CC1101|SX12\d\d|LR11\d\d|PN532|ST25R\d+|MFRC522|RTL2832U|MLX90640|MLX90641|VL53L\d\w*|BME\d{3}|BMP\d{3}|BNO0\d\d|ICM-?\d+|LSM6\w+|SCD4\d|SGP\d\d|PCM510\d\w?|MAX98357\w?|ES9\d{3}\w*|CS43\d{3}|AK44\d\d\w*|CS46L41|IMX\d{3}|OV\d{4}|HX\d{4}|ZED-F9P|CM[0-5]\b|TMC\d{4}|DRV\d{4}\w?)/gi;
+function everydaySpecs(title, body) {
+  const all = title + " \n " + body.slice(0, 2500), has = (re) => re.test(all), one = (re, text = all) => (text.match(re) || [])[1];
+  const con = [[/bluetooth/i, "Bluetooth"], [/wi-?fi/i, "Wi-Fi"], [/\bMatter\b/, "Matter"], [/\bzigbee\b/i, "Zigbee"], [/\bUSB-?C\b|type-?c\b/i, "USB-C"], [/\bQi2?\b|magsafe/i, "Magnetic / Qi"]].filter((x) => has(x[0])).map((x) => x[1]);
+  const w = one(/(\d{1,3}) ?W\b/, title), lm = one(/(\d{2,5}) ?(?:lm|lumens?)\b/i, title), mah = one(/(\d{1,2}[,.]?\d{3}) ?mAh/i), kmah = one(/\b(\d{1,2})K\b/, title), res = one(/\b(4K|3K|2K|1080p)\b/i, title);
+  const key = [res, w && w + " W", lm && lm + " lm", (mah || (kmah && /power bank/i.test(title))) && (mah ? mah.replace(/[,.]/, "") : kmah + "000") + " mAh"].filter(Boolean).slice(0, 2).join(", ");
+  const ip = one(/\b(IP[X\d]\d)\b/), h = one(/(\d{1,2}) ?-?(?:h\b|hours?\b|hrs?\b)(?: of)? ?(?:-?play|battery|music)/i), io = [ip && ip + " rated", h && `up to ${h} h battery`, has(/alexa|google (home|assistant)/i) && "Voice assistants"].filter(Boolean);
+  return { chipOrDriver: key || "—", connectivity: con.slice(0, 4).join(", ") || "—", ioOrFeature: io.join(", ") || "—", power: mah && !/power bank/i.test(title) ? "Rechargeable battery" : /solar/i.test(title) ? "Solar" : "—" };
+}
 function specs(cat, title, body, type) {
+  if (cat === "cool_tech") return everydaySpecs(title, body);
   const all = title + " \n " + body;
   const norm = (s) => s.toUpperCase().replace(/^NRF/, "nRF").replace(/ESP32 ?-?(S|C|H|P)/, "ESP32-$1").replace("ATMEGA", "ATmega");
   const inTitle = uniq((title.match(CHIP) || []).map(norm)), chips = uniq([...inTitle, ...(body.slice(0, 2500).match(CHIP) || []).map(norm)]);
@@ -68,21 +88,22 @@ function specs(cat, title, body, type) {
   const con = [];
   const add = (re, l) => re.test(all) && con.push(l);
   add(/\bwi-?fi ?6\b/i, "Wi-Fi 6"); if (!con.length) add(/\bwi-?fi\b|802\.11/i, "Wi-Fi");
-  add(/\bbluetooth\b|\bBLE\b/i, "Bluetooth"); add(/\blora(wan)?\b/i, "LoRa"); add(/\bzigbee\b/i, "Zigbee"); add(/\bmatter\b/, "Matter"); add(/\bNFC\b|\bRFID\b/i, "NFC/RFID"); add(/\bGNSS\b|\bGPS\b/i, "GNSS"); add(/ethernet|\bRJ45\b/i, "Ethernet"); add(/\bCAN ?(bus|FD)\b/i, "CAN");
+  add(cat === "audio" ? /\bbluetooth\b|true.?wireless|\bTWS\b|wireless (ear|head|semi|open)/i : /\bbluetooth\b|\bBLE\b/i, "Bluetooth"); add(/\blora(wan)?\b/i, "LoRa"); add(/\bzigbee\b/i, "Zigbee"); add(/\bMatter\b/, "Matter"); add(/\bNFC\b|\bRFID\b/i, "NFC/RFID"); add(/\bGNSS\b|\bGPS\b/i, "GNSS"); add(/ethernet|\bRJ45\b/i, "Ethernet"); add(/\bCAN ?(bus|FD)\b/i, "CAN");
   add(/\btype-?c\b|usb-?c\b/i, "USB-C"); if (cat === "audio") { add(/\b3\.5 ?mm\b/i, "3.5 mm"); add(/\b4\.4 ?mm\b/i, "4.4 mm"); add(/0\.78 ?mm/i, "0.78 mm 2-pin"); add(/\bMMCX\b/i, "MMCX"); }
   add(/\bI2C\b|I²C|Qw\/ST|STEMMA|Qwiic|Grove/i, "I2C"); if (con.length < 4) add(/\bSPI\b/, "SPI"); if (con.length < 4) add(/\bUART\b/, "UART");
   const io = [];
   const m1 = all.match(/(\d{1,2}(?:\.\d{1,2})?) ?(?:-?inch(?:es)?|["”″]|''| pollici)/i); if (m1 && +m1[1] < 14 && +m1[1] > 0.3 && /display|screen|lcd|oled|paper|ink|touch/i.test(all) && cat !== "audio") io.push(`${m1[1]}" ${/e-?paper|e-?ink/i.test(all) ? "e-paper" : /amoled/i.test(all) ? "AMOLED" : /oled/i.test(title) ? "OLED" : "display"}`);
   const fl = all.match(/(\d{1,3}) ?MB (?:of |QSPI |SPI )?flash/i), ps = all.match(/(\d{1,2}) ?MB (?:of |octal |OPI )?PSRAM/i); if (fl) io.push(fl[1] + " MB flash"); if (ps) io.push(ps[1] + " MB PSRAM");
+  if (cat === "audio" && /noise.cancel|\bANC\b/i.test(title + body.slice(0, 1500))) io.push("Noise cancelling");
   if (cat === "audio") { const z = all.match(/(\d{1,3}(?:\.\d)?) ?(?:Ω|ohms?)/i); if (z) io.push(z[1] + " ohm"); const s = all.match(/(\d{2,3}(?:\.\d)?) ?dB(?:\/(?:mW|V\w*))?/i); if (s && +s[1] > 80) io.push(s[0].replace(/\s+/g, " ")); const mw = cat === "audio" && /dac|amp|dongle/i.test(title) && all.match(/(\d{2,4}) ?mW\b/); if (mw) io.push("up to " + mw[1] + " mW"); }
   const keys = title.match(/(\d{1,2})[- ]?keys?\b/i); if (keys) io.push(keys[1] + " keys");
-  let pw = ""; const mah = all.match(/(\d{3,5}) ?mAh/i), v = all.match(/(\d{1,2}(?:\.\d)?) ?V? ?(?:-|–|~|to) ?(\d{1,2}(?:\.\d)?) ?V\b/);
+  let pw = ""; const mah = all.replace(/(\d)[,.](\d{3}) ?mAh/gi, "$1$2 mAh").match(/(\d{3,5}) ?mAh/i), v = all.match(/(\d{1,2}(?:\.\d)?) ?V? ?(?:-|–|~|to) ?(\d{1,2}(?:\.\d)?) ?V\b/);
   if (mah) pw = mah[1] + " mAh battery"; else if (v && +v[1] < +v[2]) pw = `${v[1]}–${v[2]} V`; else if (/\btype-?c\b|usb-?c\b/i.test(all) && cat !== "audio") pw = "USB-C"; else if (/\b3\.3 ?V\b/.test(all)) pw = "3.3 V"; else if (cat === "audio" && /dongle|portable dac|usb dac/i.test(title)) pw = "USB powered";
   return { chipOrDriver: clip(chip || "—", 40), connectivity: con.slice(0, 4).join(", ") || "—", ioOrFeature: io.slice(0, 3).join(", ") || "—", power: pw || "—" };
 }
 function hook(title, body) {
   for (const l of body.split(/\n|(?<=[.!?])\s+(?=[A-Z])/).map((x) => x.replace(/\s+/g, " ").trim())) {
-    if (l.length < 38 || /^(please|note|you may|the compatible|frequency|plug|product name|impedance|sensitivity|the (lid|quantities)|replaceable|case\b|aluminum case|\w+(?: \w+){0,2}:|warning|attention|includes?|package|pre-?order|coupon|shipping|in stock|description|the shipment|this product|click|buy|save|\W)/i.test(l) || /https?:|@|\bwww\.|coupon|discount|discontinu/i.test(l)) continue;
+    if (l.length < 38 || /\d ?V ?\/ ?\d|^\d+ .* 2 [A-Z\d]|\b(und|Sie|das|avec|los|para)\b/.test(l) || /^(please|note|you may|the compatible|frequency|plug|product name|impedance|sensitivity|the (lid|quantities)|replaceable|case\b|aluminum case|\w+(?: \w+){0,2}:|warning|attention|includes?|package|pre-?order|coupon|shipping|in stock|description|the shipment|this product|click|buy|save|\W)/i.test(l) || /https?:|@|\bwww\.|coupon|discount|discontinu/i.test(l)) continue;
     if (l.toLowerCase().startsWith(title.toLowerCase().slice(0, 40)) && l.length < title.length + 15) continue;
     return clip(l, 110);
   }
@@ -98,21 +119,31 @@ function brandOf(title, vendor, shop) {
 }
 
 function convert(p, shop, fx) {
-  const v = (p.variants || []).filter((x) => x.available && +x.price > 0).sort((a, b) => a.price - b.price)[0];
-  const title = clean(p.title).replace(/'{2,}/g, '"').replace(/^pre[- ]?sale\s+/i, "").replace(/\s+/g, " ").replace(/®|™/g, "").trim(), tags = [].concat(p.tags || []).join(" "), type = clean(p.product_type).trim();
-  if (!v || !title || (SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
+  /* Cheapest version in stock, but not one far below the main version: those are usually an accessory sold as an option. */
+  const main = +((p.variants || [])[0] || {}).price || 0;
+  const v = (p.variants || []).filter((x) => x.available && +x.price > 0 && +x.price >= main * 0.6).sort((a, b) => a.price - b.price)[0];
+  const raw = clean(p.title);
+  let title = raw.replace(/'{2,}/g, '"').replace(/^pre[- ]?sale\s+/i, "").replace(/\s+/g, " ").replace(/®|™/g, "").trim(), tags = [].concat(p.tags || []).join(" "), type = clean(p.product_type).trim();
+  if (shop.everyday) {
+    if (/^UGREEN ES$/i.test(p.vendor || "")) return null; // the same products again, in Spanish
+    if (JUNK.test(raw)) return null;
+    title = title.replace(/^(\s*(\[[^\]]*\]|【[^】]*】))+\s*/, "").replace(/\s*[|｜]\s*/, ": ").replace(/\s*[|｜]\s*/g, ", ").replace(/[（(]\s*/g, "(").replace(/\s*[)）]/g, ")").trim();
+    if (!title.toLowerCase().includes(shop.brand.toLowerCase())) title = `${shop.brand} ${title}`;
+  }
+  if (!v || !title || (!shop.everyday && SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
   if (/\b(915|433|470) ?mhz/i.test(title) && !/868/.test(title)) return null; // wrong radio band for a European default
   const price = Math.round((+v.price / fx) * 100) / 100;
-  if (price < MIN_EUR || price > MAX_EUR) return null;
-  const category = categorise(title, tags, type, shop); if (!category) return null;
-  const body = clean(p.body_html), was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
+  if (price < (shop.everyday ? 8 : MIN_EUR) || price > MAX_EUR) return null;
+  const body = clean(p.body_html), category = categorise(title, tags, type, shop, body); if (!category) return null;
+  const was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
-  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
+  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
   const cav = [];
   if (category === "lora_rf" && /lora|433|868|915/i.test(title + body)) cav.push("Choose the 868 MHz version for Europe.");
   if (/battery (is )?not included|no battery|without battery/i.test(body)) cav.push("Battery not included.");
   if (/without headers|headers? not soldered|unsoldered|soldering (is )?required/i.test(body)) cav.push("Some soldering needed.");
   if (several) cav.push("Price is for the cheapest version in stock.");
+  if (shop.origin === "eu_store") cav.push("The shop doesn't state where parcels are sent from.");
   if (shop.origin === "non_eu") cav.push(`Ships from outside the EU, so delivery can be slow${price <= 150 ? " and import fees apply" : " and normal tariffs apply"}.`);
   if (!cav.length) cav.push("Check shipping cost to Italy before ordering.");
   const sp = specs(category, title, body, type), cur = shop.currency, src = (p.images || [])[0], img = src && /^https:\/\/cdn\.shopify\.com\//.test(src.src) ? src.src + (src.src.includes("?") ? "&" : "?") + "width=720" : null;
@@ -144,7 +175,9 @@ async function readShop(shop, rates) {
   if (!fx) throw new Error("no exchange rate for " + shop.currency);
   raw.sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
   const out = raw.map((p) => convert(p, shop, fx)).filter(Boolean), n = {};
-  const kept = out.filter((i) => (n[i.category] = (n[i.category] || 0) + 1) <= PER_SHOP_CATEGORY);
+  const best = new Map(); // the same product listed twice: keep the cheaper listing
+  for (const i of out) { const k = i.name.toLowerCase(), b = best.get(k); if (!b || i.priceEur < b.priceEur) best.set(k, i); }
+  const kept = [...best.values()].filter((i) => (n[i.category] = (n[i.category] || 0) + 1) <= ((shop.caps || {})[i.category] || PER_SHOP_CATEGORY));
   if (!kept.length) throw new Error("feed had nothing usable");
   console.log(`${shop.name}: ${raw.length} read, ${kept.length} kept`, n);
   return kept;
