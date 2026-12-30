@@ -2,7 +2,9 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import {
   Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
   ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
+  Link2,
 } from "lucide-react";
+import { firstUrl, youtubeId, urlWords, buildIndex, findProducts, youtubeTitle, readPage } from "./find.js";
 
 /* ───────────── Editable constants ───────────── */
 const MAX_SEEN = 8000;
@@ -629,15 +631,65 @@ function BudgetSheet({ prefs, setPref, onClose }) {
   </Sheet>;
 }
 
-function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose }) {
+function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, onLink }) {
   const sel = prefs.selectedCategories;
   const flip = (c) => { const n = sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c]; setPref({ selectedCategories: n.length === CAT_IDS.length ? [] : n }); };
   return <Sheet title="Search and categories" onClose={onClose}>
-    <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try speaker, earbuds, esp32-c6" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onClose(); }} /></label>
+    <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try speaker, earbuds, esp32-c6" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { if (firstUrl(query)) onLink(query); else onClose(); } }} /></label>
+    <Btn icon={Link2} onClick={() => onLink(firstUrl(query) ? query : "")}>Find a gadget from a video or link</Btn>
     <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
       {CAT_IDS.map((c) => <button type="button" key={c} style={{ "--hue": CATS[c].hue }} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
     <p className="vf-fine">Counts show gadgets within your budget.</p>
     <Btn className="main" onClick={onClose}>Show {found} {found === 1 ? "gadget" : "gadgets"}</Btn>
+  </Sheet>;
+}
+
+/* Finds what a video or page is about: the title comes from YouTube, more text only if asked for, and matching runs on the phone. */
+function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor }) {
+  const index = useMemo(() => buildIndex(items), [items]);
+  const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
+  useEffect(() => () => { run.current = -1; }, []);
+  const show = (parts, rest) => setState({ ...rest, parts, ...findProducts(index, parts) });
+  const look = async (raw) => {
+    const value = raw.trim(); if (!value) return;
+    const me = ++run.current, u = firstUrl(value), id = youtubeId(u), alone = u && value.split(/\s+/).length === 1;
+    const parts = [...(alone ? [] : [{ text: value, weight: 1.2 }]), ...(u && !id ? [{ text: urlWords(u) + "\n" + u.href, weight: 1.5 }] : [])];
+    setState(null); setBusy(""); if (!id) { show(parts, { url: u && u.href, page: u ? hostOf(u.href) : "" }); return; }
+    setBusy("Asking YouTube for the title…");
+    let title = "", by = "", note = "";
+    try { ({ title, by } = await youtubeTitle(id)); } catch (e) { note = /^40[0-4]$/.test(e.status) ? "YouTube says this video is private or doesn't exist." : "YouTube couldn't be reached. Check your connection."; }
+    if (run.current !== me) return;
+    setBusy(""); show([{ text: title, weight: 2 }, ...parts], { url: "https://www.youtube.com/watch?v=" + id, page: "YouTube", title, by, note });
+  };
+  const more = async () => {
+    const me = ++run.current, was = state; setBusy("Reading the page. This can take half a minute…");
+    try {
+      const p = await readPage(was.url); if (run.current !== me) return;
+      show([...was.parts, { text: p.title, weight: 1.5 }, { text: p.text, weight: 1 }], { ...was, title: was.title || p.title, read: true, note: "" });
+    } catch { if (run.current === me) setState({ ...was, read: true, note: "The reader service couldn't open it. Copy the video's description or the page's text and paste it above instead." }); }
+    if (run.current === me) setBusy("");
+  };
+  useEffect(() => { if (first) look(first); }, []);
+  const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) { setText(t); look(t); } } catch { const el = document.getElementById("vf-link"); if (el) el.focus(); } };
+  const s = state, none = s && !s.items.length && !s.chips.length && !s.links.length;
+  return <Sheet title="Find from a link" onClose={onClose}>
+    <p>Paste a YouTube video or Short, any other link, or a video's description.</p>
+    <textarea id="vf-link" className="vf-paste" rows="3" aria-label="Link or text" placeholder="https://youtube.com/shorts/…" maxLength={60000} value={text} onChange={(e) => setText(e.target.value)} />
+    <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find gadgets</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
+    <div role="status" className="vf-find-out">{busy && <p className="vf-fine">{busy}</p>}
+      {s && s.title && <p className="vf-heard"><b>{s.title}</b>{s.by && <small>{s.by}</small>}</p>}
+      {s && s.note && <p className="vf-warn">{s.note}</p>}
+      {s && none && !s.note && <p>No gadget is named {s.read ? "in the text either" : s.page === "YouTube" ? "in the title" : s.url ? "in the link" : "in that text"}.</p>}</div>
+    {s && s.items.length > 0 && <><h4>In the catalog</h4><ul className="vf-wish">{s.items.map(({ item, why, close }) => <li key={item.id}>
+      <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} exportMode={prefs.externalImgMode} /></button>
+      <div><b>{item.name}</b><p><span>{eur(item.priceEur)}</span> <LandedNote item={item} prefs={prefs} /></p><p className="vf-fine">{close ? "Similar to" : "Matched"} “{clip(why, 44)}” · {item.merchant}</p></div>
+      <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>)}</ul></>}
+    {s && s.chips.length > 0 && <><h4>Boards and chips named</h4><div className="vf-row">{s.chips.map((c) => { const n = countFor(c); return n ? <Btn key={c} onClick={() => onSearch(c)}>{c}<small>{n} in catalog</small></Btn> : <span key={c} className="vf-badge dim">{c}</span>; })}</div></>}
+    {s && s.links.length > 0 && <><h4>Shop links in the text</h4><ul className="vf-links">{s.links.map((l) => <li key={l.url}><OutLink href={l.url}>{/[a-z]{3,} .*[a-z]{3}/i.test(l.words) ? l.words : `Open the link at ${l.host}`}</OutLink><small>{l.host}</small></li>)}</ul><p className="vf-fine">These come from the video or page. Voltflow hasn't checked these shops.</p></>}
+    {s && s.url && !s.read && !busy && <><h4>{none ? "Look further" : "Not the right one?"}</h4><Btn icon={Globe} onClick={more}>{s.page === "YouTube" ? "Read the description too" : "Read the whole page"}</Btn>
+      <p className="vf-fine">This sends the link to Jina Reader (r.jina.ai), a free public service that opens the page and returns its text. It isn't an AI chat and costs nothing.</p></>}
+    {s && s.title && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(s.title.slice(0, 120) + " buy")}>Search the web for this title</OutLink></p>}
+    <p className="vf-fine">It reads words, not pictures: a gadget that is only shown, never named, can't be recognised.</p>
   </Sheet>;
 }
 
@@ -675,7 +727,7 @@ function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, o
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Removing the app deletes your data, so export the wishlist now and then.</p>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Find from a link asks YouTube for a video's title, and uses Jina Reader only if you tap to read more. Removing the app deletes your data, so export the wishlist now and then.</p>
   </Sheet>;
 }
 const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -758,8 +810,18 @@ export default function VoltFlow() {
     })();
     return () => { dead = true; };
   }, []);
+  /* Cards swiped past but not yet part of `seen`. */
+  const noted = useRef(new Set()), noteTimer = useRef(0);
+  const withNoted = useCallback((s) => {
+    const had = new Set(s.keys), add = [...noted.current].filter((x) => !had.has(x));
+    return add.length ? { ...s, keys: [...s.keys, ...add].slice(-MAX_SEEN) } : s;
+  }, []);
   const flush = useCallback((key) => {
     clearTimeout(timers.current[key]);
+    if (key === KEYS.seen && writable.current[key]) {   // closing mid-swipe: include what was just passed
+      const v = withNoted(pending.current[key] || latest.current.seen);
+      if (v !== latest.current.seen) { pending.current[key] = v; baseline.current[key] = JSON.stringify(v); }
+    }
     if (!(key in pending.current)) return;
     const v = pending.current[key]; delete pending.current[key];
     saveKey(key, v).then((ok) => setStorage((s) => (ok ? (s === "error" ? "ready" : s) : "error")));
@@ -868,7 +930,7 @@ export default function VoltFlow() {
   const hydrated = storage !== "loading";
   /* Fresh order without loop copies. The card being read stays on screen, at the top. */
   const rebuild = () => {
-    const { seen: s, wishlist: w, feed: f } = latest.current, here = f.find((i) => slotOf(i) === activeId.current);
+    const { wishlist: w, feed: f } = latest.current, s = withNoted(latest.current.seen), here = f.find((i) => slotOf(i) === activeId.current);
     const saw = new Set(s.keys), list = rank(catalog.items, s.keys, s.tags, w, salt).map((i) => (saw.has(i.id) ? { ...i, old: true } : i));
     const at = here && inPicked(here, latest.current.prefs) ? list.findIndex((i) => i.id === here.id) : -1;
     if (at >= 0) list.unshift({ ...list.splice(at, 1)[0], old: undefined, pin: 0 });
@@ -905,14 +967,16 @@ export default function VoltFlow() {
     if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget that fits. Next: new finds from other categories.`); }
     else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. New finds follow them.` : "You've seen everything new that fits. These are from before; new ones arrive daily."); }
   }, [current, toast]);
-  /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick. */
+  /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
+     Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
   const passed = useRef({ feed: null, at: 0 });
   useLayoutEffect(() => {
     if (!current || goTop.current) return;
     const p = passed.current, from = p.feed === feed && active > p.at && active - p.at < 40 ? p.at + 1 : active;
     passed.current = { feed, at: active };
-    const ids = visible.slice(from, active + 1).map((i) => i.id);
-    setSeen((s) => { const had = new Set(s.keys), add = ids.filter((x) => !had.has(x)); return add.length ? { ...s, keys: [...s.keys, ...add].slice(-MAX_SEEN) } : s; });
+    for (const i of visible.slice(from, active + 1)) noted.current.add(i.id);
+    clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setSeen(withNoted), 400);
   }, [current && current.id, feed]);
   const jumpTop = () => { activeId.current = null; latest.current.active = 0; if (scroller.current) scroller.current.scrollTo({ top: 0, behavior: "auto" }); };
   const setQuery = (q) => { jumpTop(); setQueryRaw(q); };
@@ -939,6 +1003,9 @@ export default function VoltFlow() {
     if (navigator.storage && navigator.storage.persist && isInstalled()) navigator.storage.persist().catch(() => {});
     return () => window.removeEventListener("beforeinstallprompt", on);
   }, []);
+  /* Android: "Share" in YouTube or a browser can send the link here (see share_target in the manifest). */
+  const [shared, setShared] = useState(() => { const q = new URLSearchParams(window.location.search), t = ["title", "text", "url"].map((k) => q.get(k) || "").filter((x, i, a) => x && a.indexOf(x) === i).join("\n").slice(0, 5000); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); return t; });
+  useEffect(() => { if (shared && catalog && hydrated) { setSheet({ type: "link", first: shared }); setShared(""); } }, [shared, catalog, hydrated]);
   const sheetOpen = !!sheet;
   useEffect(() => {
     if (!sheetOpen) return;
@@ -982,6 +1049,7 @@ export default function VoltFlow() {
       </div>
       <div className={"vf-strip" + (active > 0 && !query && !stale && !install ? " quiet" : "")} ref={(el) => { if (el) el.inert = active > 0 && !query && !stale && !install; }}>
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
+        {!install && !query && <Btn icon={Link2} aria-label="Find a gadget from a video or link" onClick={() => setSheet({ type: "link", first: "" })}>From link</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
         {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
         {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget hidden<b>Raise to {cap(raiseTo)}</b></button>}
@@ -1009,9 +1077,10 @@ export default function VoltFlow() {
     {sheet && sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
       onSimilar={findSimilar} />}
     {sheet && sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
-    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} />}
+    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
+    {sheet && sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={(item) => setSheet({ type: "preview", item })} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); close(); }} />}
     {sheet && sheet.type === "wishlist" && <WishSheet list={wishlist} prefs={prefs} onClose={close} onOpen={preview} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} />}
-    {sheet && sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    {sheet && sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
     <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
   </div>;
 }
@@ -1103,6 +1172,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-toast{position:absolute;left:0;right:0;bottom:18px;z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}.vf-toast>div{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:11px 16px;border-radius:10px;background:#e8eef3;color:#12171d;font-weight:600;font-size:14px;animation:vf-up .2s}.vf-toast button{border:0;background:none;color:#086b4b;font-weight:800;min-height:28px}
 @keyframes vf-zoom{from{transform:scale(1.07)}}@keyframes vf-rise{from{transform:translateY(18px);opacity:.2}}@keyframes vf-stamp{from{transform:rotate(12deg) scale(2.2);opacity:0}}@keyframes vf-beat{0%{transform:scale(.3);opacity:0}25%{transform:scale(1.15);opacity:1}45%{transform:scale(.95);opacity:1}100%{transform:scale(1.25);opacity:0}}

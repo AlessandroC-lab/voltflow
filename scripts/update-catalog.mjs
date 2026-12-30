@@ -10,24 +10,25 @@ const SHOPS = [
   { host: "shop.pimoroni.com", name: "Pimoroni", origin: "non_eu" },
   { host: "shop.m5stack.com", name: "M5Stack", origin: "non_eu", brand: "M5Stack" },
   { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
-  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 60 } },
-  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 60 } },
+  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 150 } },
+  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 150 } },
   // Mainstream brands. "eu_store": euro prices and delivery in days, but the shop doesn't say where parcels start.
   { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
   { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
   { host: "eu-store.govee.com", name: "Govee", origin: "eu_store", brand: "Govee", everyday: true },
-  { host: "eu.ugreen.com", name: "UGREEN", origin: "eu_store", brand: "UGREEN", everyday: true },
   { host: "eu.baseus.com", name: "Baseus", origin: "eu_store", brand: "Baseus", everyday: true },
-  { host: "www.mibrofit.com", name: "Mibro", origin: "eu_store", brand: "Mibro", everyday: true },
   { host: "www.ulanzi.com", name: "Ulanzi", origin: "eu_store", brand: "Ulanzi", everyday: true, skip: /quick.?release|\bcage\b|\bplate\b|mount|strap|soft ?box|clamp|magic arm|ball ?head|backpack|\bbag\b|protection|^tools$|\b(f22|f38|falcam)\b|neck|expansion|fan\b|compatible with|\bfor (sony|canon|dji|gopro|insta360|action|pocket)|pocket 3|trigger|handle(?!d)|bowens|suction|tray|fluid head|\bcase\b|\brig\b/i, noEar: true, code: / (?:[A-Z]\d{3}\w{0,4}|\d{4})$/ },
   { host: "thepihut.com", name: "The Pi Hut", origin: "non_eu", min: 7, skip: /\bheaders?\b|sled\b|protection board|wroom|\bmodule \(|^programming\b|riser|adapters?\b|raw panel|getting started|guide\b|notepad|\bpen\b|pliers|zipper|protective|rack|sticker|tweezers|paint|filament|\bLEGO\b|minifig|screen protector|keyring|gift|\bsim\b|voucher/i },
-  { host: "www.keychron.com", name: "Keychron", origin: "non_eu", brand: "Keychron", everyday: true, noEar: true, skip: /key ?caps?|\bswitch(es)?\b(?!.*keyboard)|plate|trackball 25|foam|stabilizer|open source|\bpcb\b|gasket|knob\b(?!.*keyboard)|palm rest|wrist rest|desk ?mat|dongle|receiver|feet|\bpad set\b|barebone case|cover\b|pouch|carrying|puller|lube|screw|o-ring|artisan|coiled/i },
   { host: "epomaker.com", name: "Epomaker", origin: "non_eu", brand: "Epomaker", everyday: true, noEar: true, skip: /key ?caps?|switch(es)? (set|benefit|sample)|\bswitch(es)?$|^accessories$|mystery|wrist rest|desk ?mat|coiled|section|puller/i },
-  { host: "shop.8bitdo.com", name: "8BitDo", origin: "non_eu", brand: "8BitDo", everyday: true, noEar: true, skip: /test buy|keychain|abxy|mod kit|conductive|clip\b|wrist rest|battery|charging dock|key ?caps?|joystick cap|d-pad|sticks?\b(?!.*(keyboard|controller))|buttons\b|worry|switch(es)? pack|cover/i },
-  { host: "anbernic.com", name: "Anbernic", origin: "non_eu", brand: "Anbernic", everyday: true, noEar: true, skip: /\bbag\b|\bcase\b|film|tempered|\bcard\b|cable|lens|grip/i },
-  { host: "soundpeats.com", name: "SoundPEATS", origin: "non_eu", brand: "SoundPEATS", everyday: true },
-  { host: "shenzhenaudio.com", name: "Shenzhen Audio", origin: "non_eu", audio: true, skip: /nozzle|accessor|adapter|\bbox\b|\bcard for\b|filter|cable|ear ?tips|\bpads?\b/i, caps: { cool_tech: 60 } },
-  { host: "divoom.com", name: "Divoom", origin: "non_eu", brand: "Divoom", everyday: true },
+  { host: "store.arduino.cc", name: "Arduino Store", origin: "eu_stock", skip: /elab|volume|hoodie|merch|\bcable\b|living|model kit|connector bundle|pack of|box of|solar cell|sleeve|cicerone|sticker/i },
+  { host: "www.sunfounder.com", name: "SunFounder", origin: "non_eu", min: 6, skip: /worry|fan for|power supply|\d+ ?pcs|\d+ (values|pairs|kinds)|pack\)|terminal|solder wire|battery|tubing|breadboard(?!.*kit)|jumper|assortment|thermistor|transistor|potentiometer|connector|\bcase\b|switch\b|dalmaris|adapter|card reader/i },
+  { host: "eu.fosiaudio.com", name: "Fosi Audio", origin: "eu_store", brand: "Fosi Audio", everyday: true, skip: /worry|cable|earpads|power supply|power adapter|tubes?\b|plugs?\b|\bknobs?$|knob \(|rack|member|\bfan\b|remote control|tools|accessor|replaceable|adaptor|op-?amp|burson|sparkos|\bfilter\b/i },
+  { host: "www.oneodio.com", name: "OneOdio", origin: "non_eu", brand: "OneOdio", everyday: true, skip: /cable|earpads|^cables$/i },
+  { host: "www.tribit.com", name: "Tribit", origin: "non_eu", brand: "Tribit", everyday: true, skip: /bonus|not sold alone|free_gift/i },
+  { host: "www.gloriousgaming.com", name: "Glorious", origin: "non_eu", brand: "Glorious", everyday: true, noEar: true, only: /\b(mouse|keyboard|headset|numpad|gmmk numpad)\b/i, skip: /mouse (pad|mat|bungee|skates|feet|grip)|mouse mat|wrist rest|receiver|cable|switch|keycaps|\b(top|bottom) (case|frames?)\b|plate|knob|badge|pcb|accessor|carrying|foam|toy|barebones?/i },
+  { host: "www.nativeunion.com", name: "Native Union", origin: "non_eu", brand: "Native Union", everyday: true, noEar: true, only: /charger|power bank|dock|find it|speaker|hub\b/i, skip: /case|\bset\b|sleeve|cable|gift|bundle/i },
+  { host: "mechdiy.com", name: "MechDIY", origin: "non_eu", everyday: true, noEar: true, only: /console|e-?reader|e-?ink|game ?controller|night light|clock|keyboard|charging station/i, skip: /\bcases?\b|\bbag\b|film|protect|grip|handle(?!d)|dock\b|silicone|\bcard\b|\bos\b|lanyard|keycap|button|backplate|faceplate|shell|decanter|storage|stand\b|cockpit|flight|a32x|\bb7\d7|custom|replacement|cable|light kit|joystick cap|sticker/i },
+  { host: "mukama.com", name: "Mukama", origin: "eu_stock", vendorNames: true, everyday: true, noEar: true, only: /multi-?tool|flashlight|torch|lantern|head ?lamp|screwdriver|ratchet|tracking card|tracker|monocular|magnifier|power bank|charger|tool ?kit|tech kit|caliper|watch\b/i, skip: /knife|knives|pouch|\bbag\b|\bbit(s| set| holder)?\b|patch|wallet|strap|sleeve|holster|sheath|\bclip\b|\bpens?\b|notebook|memo|refill|oil\b|organi[sz]er|cap\b|tee\b|hooligan|pry|battery|driver grande|tray/i },
 ];
 const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 900;
 
@@ -36,9 +37,9 @@ async function get(url) {
   for (let i = 0; ; i++) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "voltflow-catalog/1.0 (daily personal catalog)" } });
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { wait: r.status === 429 && Math.min(60, +r.headers.get("retry-after") || 30) * 1000 });
       return r;
-    } catch (e) { if (i >= 2) throw e; await sleep(4000 * (i + 1)); }
+    } catch (e) { if (i >= 3) throw e; await sleep(e.wait || 4000 * (i + 1)); }
   }
 }
 
@@ -65,7 +66,7 @@ const HIFI = /\b(dacs?|amps?|amplifiers?|decoder|preamp|player|dap|speakers?|boo
 const JUNK = /gift ?card|worry-free|warranty|shipping|\bfee\b|refurbished|mystery|exclusive|prize|specific customers|ear ?tips|\bcables?\b|\bcable for|\bhdmi\b|\bcase$|carry case|travel case|adapter|enclosure|\bcaja\b|replacement|add-?on|accessor|bundle|combo|\bkit\b|\bpack\b|\d-?pack|dust ?bag|cleaning solution|brush|filter|mopping|dustbin|water (tank|station)|bracket|stand\b|outfits|service|guard plan|other( \d+)?$|relay switch|nfc card|solar panel|satellite|surround speaker|grommet|sticker|backpack straps|ear grips|(left|right) ear|eye mask|extension|\bfor govee\b|silicone strap|woven|gift set|care\+|protector|holder|mascot|stylus|\btag$/i;
 function categorise(title, tags, type, shop, body) {
   if (shop.noEar) return "cool_tech";
-  if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
+  if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : /amplifier|\bamp\b|\bdac\b|preamp/i.test(title) ? "cool_tech" : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
   if (shop.audio) return HIFI.test(title) || /dac|amp|player|decoder|speaker|interface|transmitter/i.test(type) ? "cool_tech" : EAR.test(`${title} ${type}`) || /\b(monitors?|dd|ba|planar|drivers?)\b/i.test(title) ? "audio" : HIFI.test(tags) && !EAR.test(tags) ? "cool_tech" : EAR.test(tags) ? "audio" : null;
   for (const [c, re] of RULES) if (re.test(title)) return shop.name === "M5Stack" && c === "tools_robotics" && /\b(core|stick|atom|dial|paper)/i.test(title) ? "esp32" : c;
   for (const [c, re] of RULES) if (re.test(`${type} ${tags}`)) return c;
@@ -140,8 +141,10 @@ function convert(p, shop, fx) {
     if (JUNK.test(raw)) return null;
     title = title.replace(/^(\s*(\[[^\]]*\]|【[^】]*】))+\s*/, "").replace(/\s*[|｜]\s*/, ": ").replace(/\s*[|｜]\s*/g, ", ").replace(/[（(]\s*/g, "(").replace(/\s*[)）]/g, ")").trim();
     if (shop.code) title = title.replace(shop.code, "");
-    if (!title.toLowerCase().includes(shop.brand.toLowerCase())) title = `${shop.brand} ${title}`;
+    const maker = shop.brand || (shop.vendorNames ? clean(p.vendor).trim() : "");
+    if (maker && !title.toLowerCase().includes(maker.toLowerCase())) title = `${maker} ${title}`;
   }
+  if (shop.only && !shop.only.test(`${raw} ${type}`)) return null;
   if (shop.skip && (shop.skip.test(raw) || shop.skip.test(type))) return null;
   if (!v || !title || (!shop.everyday && SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
   if (/\b(915|433|470) ?mhz/i.test(title) && !/868/.test(title)) return null; // wrong radio band for a European default
@@ -172,7 +175,7 @@ async function readShop(shop, rates) {
   /* country=IT asks for the price an Italian visitor sees. A shop's stated currency can be wrong, so it is
      read from a product page and that product's price must equal the feed's, or the shop is skipped. */
   const raw = [];
-  for (let page = 1; page <= 40; page++) {
+  for (let page = 1; page <= 90; page++) {
     const { products } = await (await get(`https://${shop.host}/products.json?limit=250&country=IT&page=${page}`)).json();
     if (!Array.isArray(products)) throw new Error("unexpected feed");
     raw.push(...products); if (products.length < 250) break;
@@ -207,13 +210,15 @@ try {
 } catch (e) { if (!rates) throw e; console.warn("ECB rates unavailable, keeping the previous ones:", e.message); }
 
 const now = new Date().toISOString(), shops = {};
-const parts = await Promise.all(SHOPS.map(async (s) => {
+/* Most shops share one host, so only a few are read at a time. The biggest one starts first. */
+const queue = [...SHOPS].sort((a, b) => (b.name === "The Pi Hut") - (a.name === "The Pi Hut")), read = async (s) => {
   try { const k = await readShop(s, rates); shops[s.name] = { checkedAt: now, count: k.length }; return k; }
   catch (e) { // one shop failing never empties the feed: its last good items stay, with their old date
     const k = old.items.filter((i) => i.merchant === s.name); console.warn(`${s.name} failed (${e.message}); keeping ${k.length} earlier items`);
     shops[s.name] = { ...(old.shops || {})[s.name], count: k.length, error: true }; return k;
   }
-}));
+}, parts = [];
+await Promise.all(Array.from({ length: 5 }, async () => { while (queue.length) parts.push(await read(queue.shift())); }));
 if (Object.values(shops).every((s) => s.error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
 const VARIANT = /\b(black|white|cool white|warm white|red|blue|green|yellow|pink|purple|gr[ea]y|silver|gold|orange|clear|transparent|cherry|titanium|beige|brown|nero|nera|bianc[oa]( (caldo|freddo))?|ross[oa]|blu|verde|giall[oa]|rosa|viola|arancione|grigi[oa]|iso(-\w+)?|ansi|layout|german|french|spanish|italian|nordic|swiss|uk|limited|special|edition|versione?|led|leds|only)\b/g;
 /* One product sold by several shops appears once: the EU shop's listing if there is one, otherwise the cheapest. */

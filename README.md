@@ -4,11 +4,19 @@ A swipeable feed of maker gadgets with prices landed in Italy. It is an installa
 
 ## How it works
 
-1. Once a day, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-three shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
+1. Once a day, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-four shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
 2. GitHub Pages serves the `public` folder.
-3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar". It keeps working offline with the last catalog.
+3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar", and matching a video or link to gadgets. It keeps working offline with the last catalog.
 
 If one shop's feed fails, its last good items stay, marked with the date they were checked.
+
+## Find a gadget from a video or link
+
+Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It matches product names, chips and shop links in the text, with plain word matching (`src/find.js`). It can't recognise something that is only shown and never named.
+
+## Shops
+
+A shop is listed only if its own store has a customer rating of about 3.5 out of 5 or better, or it is the official maker of the boards it sells.
 
 ## Put it online
 
@@ -25,7 +33,12 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 
 ## What the app can reach
 
-The page's security policy allows only its own files and product photos from `cdn.shopify.com`. Photos can be turned off in Settings. The daily job runs with no secrets and installs no packages.
+The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and two services used by **From link**:
+
+- `www.youtube.com`, asked for a video's title when you look up a YouTube link.
+- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, only when you tap **Read the description too** or **Read the whole page**. It receives the link.
+
+Photos can be turned off in Settings. The daily job runs with no secrets and installs no packages.
 
 ## Change it
 
