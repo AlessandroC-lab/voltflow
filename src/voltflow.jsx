@@ -128,12 +128,14 @@ function mixShops(list) {
   list.forEach((i) => { total[i.merchant] = (total[i.merchant] || 0) + 1; });
   return list.map((i) => [((nth[i.merchant] = (nth[i.merchant] || 0) + 1) - 0.5) / Math.sqrt(total[i.merchant]) + (hash(i.id) % 97) / 400, i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 }
+/* Earphones: everyday wireless ones and wired ones alternate, so one kind never fills the start. */
+const takeTurns = (g) => { const a = g.filter((i) => /Bluetooth/.test(i.specs.connectivity)), b = g.filter((i) => !a.includes(i)), out = []; for (let n = 0; n < Math.max(a.length, b.length); n++) { if (a[n]) out.push(a[n]); if (b[n]) out.push(b[n]); } return out; };
 function rank(items, seenIds, tags, wishlist, salt) {
   const saw = new Set(seenIds), liked = {}, disliked = {};
   wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
   tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
   const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) - (saw.has(i.id) ? 10 : 0); };
-  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops)
+  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops).map((g, n) => (CAT_IDS[n] === "audio" ? takeTurns(g) : g))
     .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" ? [g.filter((_, i) => i % 2 === 0), g.filter((_, i) => i % 2)] : [g]));   // everyday tech gets two turns per round
   const out = [], n = Math.max(0, ...groups.map((g) => g.length));
   for (let r = 0; r < n; r++) for (const g of groups) if (g[r]) out.push(g[r]);

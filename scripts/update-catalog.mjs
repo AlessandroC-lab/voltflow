@@ -10,8 +10,8 @@ const SHOPS = [
   { host: "shop.pimoroni.com", name: "Pimoroni", origin: "non_eu" },
   { host: "shop.m5stack.com", name: "M5Stack", origin: "non_eu", brand: "M5Stack" },
   { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
-  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 150 } },
-  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 150 } },
+  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, skip: /\bDJ\d\d|RedChain|\bBT\d\d|adapter|\bcable|sale\b/i, caps: { cool_tech: 150 } },
+  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, skip: /adapter|UTWS|\bcable|\bsale\b|2pin .*mmcx/i, caps: { cool_tech: 150 } },
   // Mainstream brands. "eu_store": euro prices and delivery in days, but the shop doesn't say where parcels start.
   { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
   { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
@@ -23,7 +23,7 @@ const SHOPS = [
   { host: "store.arduino.cc", name: "Arduino Store", origin: "eu_stock", skip: /elab|volume|hoodie|merch|\bcable\b|living|model kit|connector bundle|pack of|box of|solar cell|sleeve|cicerone|sticker/i },
   { host: "www.sunfounder.com", name: "SunFounder", origin: "non_eu", min: 6, skip: /worry|fan for|power supply|\d+ ?pcs|\d+ (values|pairs|kinds)|pack\)|terminal|solder wire|battery|tubing|breadboard(?!.*kit)|jumper|assortment|thermistor|transistor|potentiometer|connector|\bcase\b|switch\b|dalmaris|adapter|card reader/i },
   { host: "eu.fosiaudio.com", name: "Fosi Audio", origin: "eu_store", brand: "Fosi Audio", everyday: true, skip: /worry|cable|earpads|power supply|power adapter|tubes?\b|plugs?\b|\bknobs?$|knob \(|rack|member|\bfan\b|remote control|tools|accessor|replaceable|adaptor|op-?amp|burson|sparkos|\bfilter\b/i },
-  { host: "www.oneodio.com", name: "OneOdio", origin: "non_eu", brand: "OneOdio", everyday: true, skip: /cable|earpads|^cables$/i },
+  { host: "www.oneodio.com", name: "OneOdio", origin: "non_eu", brand: "OneOdio", everyday: true, noEar: true, skip: /cable|earpads|^cables$/i },
   { host: "www.tribit.com", name: "Tribit", origin: "non_eu", brand: "Tribit", everyday: true, skip: /bonus|not sold alone|free_gift/i },
   { host: "www.gloriousgaming.com", name: "Glorious", origin: "non_eu", brand: "Glorious", everyday: true, noEar: true, only: /\b(mouse|keyboard|headset|numpad|gmmk numpad)\b/i, skip: /mouse (pad|mat|bungee|skates|feet|grip)|mouse mat|wrist rest|receiver|cable|switch|keycaps|\b(top|bottom) (case|frames?)\b|plate|knob|badge|pcb|accessor|carrying|foam|toy|barebones?/i },
   { host: "www.nativeunion.com", name: "Native Union", origin: "non_eu", brand: "Native Union", everyday: true, noEar: true, only: /charger|power bank|dock|find it|speaker|hub\b/i, skip: /case|\bset\b|sleeve|cable|gift|bundle/i },
@@ -62,9 +62,17 @@ const RULES = [
 ];
 // "audio" is only what goes in or on your ears. Speakers, amps and players belong to "cool_tech".
 const EAR = /\b(iems?|in-?ears?|earphones?|earbuds?|earpieces?|ear-?clips?|headphones?|headsets?|tws|open-?ear|ear-? ?hooks|aeroclip|aerofit)\b/i;
+// Headphones that go over the head are everyday tech; the earphones category is for what sits in or on the ear itself.
+const IN_EAR = /\b(iems?|in-?ears?|earphones?|earbuds?|buds|tws|ows|open-?ear|clip-?on|ear-? ?(hooks|clips?)|flat-?head(ed)?)\b/i;
+const overHead = (title, type, body) => !IN_EAR.test(title) && !/\biems?\b|in-?ear|earphones?|\btws\b/i.test(type) && (/\b(over|on|around)[- ]?(the[- ])?ears?\b|headsets?|headphones?/i.test(title) || /over-?ear|headset|^headphones$/i.test(type) || (/\b(over-?ear|headband|ear ?cups?|ear ?pads?)\b/i.test(body) && !/\b(iems?|in-?ear|ear ?tips|earbuds?|nozzle)\b/i.test(body)));
+/* Wired models often mention Bluetooth cables they can be used with, so the text must describe the earphones themselves. */
+const isWireless = (title, type, body, shop) => !/\bwired\b|in-ear monitors?\b|\biems?\b/i.test(title) && (/wireless|bluetooth|\btws\b|\bows\b|\bBT ?\d|moondrop pill/i.test(title + " " + type) || (shop.everyday && !/open-back|monitor/i.test(title)) || (/charging (case|box|compartment|bin)|battery life/i.test(body) && /true wireless|\bTWS\b|\bOWS\b|bluetooth/i.test(body)));
 const HIFI = /\b(dacs?|amps?|amplifiers?|decoder|preamp|player|dap|speakers?|bookshelf|turntable|streamer|receiver|transmitter)\b|dac&amp/i;
 const JUNK = /gift ?card|worry-free|warranty|shipping|\bfee\b|refurbished|mystery|exclusive|prize|specific customers|ear ?tips|\bcables?\b|\bcable for|\bhdmi\b|\bcase$|carry case|travel case|adapter|enclosure|\bcaja\b|replacement|add-?on|accessor|bundle|combo|\bkit\b|\bpack\b|\d-?pack|dust ?bag|cleaning solution|brush|filter|mopping|dustbin|water (tank|station)|bracket|stand\b|outfits|service|guard plan|other( \d+)?$|relay switch|nfc card|solar panel|satellite|surround speaker|grommet|sticker|backpack straps|ear grips|(left|right) ear|eye mask|extension|\bfor govee\b|silicone strap|woven|gift set|care\+|protector|holder|mascot|stylus|\btag$/i;
 function categorise(title, tags, type, shop, body) {
+  const c = categoryOf(title, tags, type, shop, body); return c === "audio" && overHead(title, type, body) ? "cool_tech" : c;
+}
+function categoryOf(title, tags, type, shop, body) {
   if (shop.noEar) return "cool_tech";
   if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : /amplifier|\bamp\b|\bdac\b|preamp/i.test(title) ? "cool_tech" : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
   if (shop.audio) return HIFI.test(title) || /dac|amp|player|decoder|speaker|interface|transmitter/i.test(type) ? "cool_tech" : EAR.test(`${title} ${type}`) || /\b(monitors?|dd|ba|planar|drivers?)\b/i.test(title) ? "audio" : HIFI.test(tags) && !EAR.test(tags) ? "cool_tech" : EAR.test(tags) ? "audio" : null;
@@ -106,7 +114,7 @@ function specs(cat, title, body, type) {
   const io = [];
   const m1 = all.match(/(\d{1,2}(?:\.\d{1,2})?) ?(?:-?inch(?:es)?|["”″]|''| pollici)/i); if (m1 && +m1[1] < 14 && +m1[1] > 0.3 && /display|screen|lcd|oled|paper|ink|touch/i.test(all) && cat !== "audio") io.push(`${m1[1]}" ${/e-?paper|e-?ink/i.test(all) ? "e-paper" : /amoled/i.test(all) ? "AMOLED" : /oled/i.test(title) ? "OLED" : "display"}`);
   const fl = all.match(/(\d{1,3}) ?MB (?:of |QSPI |SPI )?flash/i), ps = all.match(/(\d{1,2}) ?MB (?:of |octal |OPI )?PSRAM/i); if (fl) io.push(fl[1] + " MB flash"); if (ps) io.push(ps[1] + " MB PSRAM");
-  if (cat === "audio" && /noise.cancel|\bANC\b/i.test(title + body.slice(0, 1500))) io.push("Noise cancelling");
+  if (cat === "audio" && !/wired|monitor|\biems?\b/i.test(title) && /noise.cancel|\bANC\b/i.test(title + body.slice(0, 1500))) io.push("Noise cancelling");
   if (cat === "audio") { const z = all.match(/(\d{1,3}(?:\.\d)?) ?(?:Ω|ohms?)/i); if (z) io.push(z[1] + " ohm"); const s = all.match(/(\d{2,3}(?:\.\d)?) ?dB(?:\/(?:mW|V\w*))?/i); if (s && +s[1] > 80) io.push(s[0].replace(/\s+/g, " ")); const mw = cat === "audio" && /dac|amp|dongle/i.test(title) && all.match(/(\d{2,4}) ?mW\b/); if (mw) io.push("up to " + mw[1] + " mW"); }
   const keys = title.match(/(\d{1,2})[- ]?keys?\b/i); if (keys) io.push(keys[1] + " keys");
   let pw = ""; const mah = all.replace(/(\d)[,.](\d{3}) ?mAh/gi, "$1$2 mAh").match(/(\d{3,5}) ?mAh/i), v = all.match(/(\d{1,2}(?:\.\d)?) ?V? ?(?:-|–|~|to) ?(\d{1,2}(?:\.\d)?) ?V\b/);
@@ -151,6 +159,9 @@ function convert(p, shop, fx) {
   const price = Math.round((+v.price / fx) * 100) / 100;
   if (price < (shop.min || (shop.everyday ? 8 : MIN_EUR)) || price > MAX_EUR) return null;
   const body = clean(p.body_html), category = categorise(title, tags, type, shop, body); if (!category) return null;
+  const ear = category === "audio", wireless = ear && isWireless(title, type, body, shop);
+  if (ear && !EAR.test(title) && !/\b(monitors?|dd|ba|buds)\b/i.test(title)) title += wireless ? " Wireless Earbuds" : " Wired Earphones";
+  if (shop.audio && !ear && /^headphones$/i.test(type) && !EAR.test(title)) title += " Headphones";
   const was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
   const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
@@ -162,11 +173,13 @@ function convert(p, shop, fx) {
   if (shop.origin === "eu_store") cav.push("The shop doesn't state where parcels are sent from.");
   if (shop.origin === "non_eu") cav.push(`Ships from outside the EU, so delivery can be slow${price <= 150 ? " and import fees apply" : " and normal tariffs apply"}.`);
   if (!cav.length) cav.push("Check shipping cost to Italy before ordering.");
-  const sp = specs(category, title, body, type), cur = shop.currency, src = (p.images || [])[0], img = src && /^https:\/\/cdn\.shopify\.com\//.test(src.src) ? src.src + (src.src.includes("?") ? "&" : "?") + "width=720" : null;
+  const sp = specs(category, title, body, type); if (ear) sp.connectivity = uniq([wireless ? "Bluetooth" : "Wired", ...sp.connectivity.split(", ").filter((x) => (wireless ? /USB-C/ : /mm|MMCX|USB-C/).test(x))]).slice(0, 4).join(", ");
+  const about = ear && !shop.everyday && `${wireless ? "Wireless earbuds" : "Wired in-ear earphones"}${/^\d|driver/i.test(sp.chipOrDriver) && !sp.chipOrDriver.includes("…") ? ", " + sp.chipOrDriver.replace(/\bDrivers?\b|Dynamic|Planar|Magnetic|Balanced|Armature/g, (x) => x.toLowerCase()) : ""}${wireless && /noise/i.test(sp.ioOrFeature) ? ", with noise cancelling" : ""}.${wireless ? "" : /3\.5 mm/.test(sp.connectivity) ? " 3.5 mm plug." : ""}`;
+  const cur = shop.currency, src = (p.images || [])[0], img = src && /^https:\/\/cdn\.shopify\.com\//.test(src.src) ? src.src + (src.src.includes("?") ? "&" : "?") + "width=720" : null;
   return {
     id: shop.host.replace(/^www\.|^shop\./, "").split(".")[0] + "-" + p.id, name: clip(title, 100), brand: shop.brand || brandOf(title, clean(p.vendor).replace(/®|™/g, "").trim(), shop), mpn: v.sku ? clip(String(v.sku), 40) : null,
     category, priceEur: price, priceNote: cur === "EUR" ? "Shop price; shipping extra" : `Converted from ${v.price} ${cur} at the ECB rate; shipping extra`,
-    originZone: shop.origin, merchant: shop.name, url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
+    originZone: shop.origin, merchant: shop.name, url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: about || hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
     specs: sp, pros, caveat: clip(cav.slice(0, 3).join(" "), 190), svgVariant: variantFor(category, title),
   };
 }
