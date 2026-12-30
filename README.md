@@ -14,6 +14,10 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 
 Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It matches product names, chips and shop links in the text, with plain word matching (`src/find.js`). It can't recognise something that is only shown and never named.
 
+## Explore
+
+The compass button opens the gift finder, comparison, lists, orders by shop, taste and From link. They are plain rules in `src/explore.js` and run on the phone. Shipping costs aren't in the shops' feeds, so you type them once per shop.
+
 ## Shops
 
 A shop is listed if its own store has a customer rating of about 3.5 out of 5 or better, or if it is the genuine store of an established maker. When a maker's store is rated lower, its cards say so.

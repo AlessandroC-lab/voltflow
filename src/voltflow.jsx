@@ -2,9 +2,10 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import {
   Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
   ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
-  Link2,
+  Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff,
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, findProducts, youtubeTitle, readPage } from "./find.js";
+import { PEOPLE, giftIdeas, tasteOf, turns, basketOf } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
 const MAX_SEEN = 8000;
@@ -18,7 +19,9 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen" };
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra" };
+const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
+const MAX_COMPARE = 3, MAX_LISTS = 30;
 const DEFAULT_PREFS = {
   maxPrice: 60, includeEuFees: true, vatMode: "full", selectedCategories: [],
   externalImgMode: true,
@@ -91,12 +94,13 @@ function validateGadget(raw) {
     svgVariant: VARIANTS.includes(raw.svgVariant) ? raw.svgVariant : CATS[raw.category].variant,
   };
 }
+const listName = (v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 30).trim() : "");
 function validateSaved(raw) {
   const g = validateGadget(raw);
   if (!g) return null;
   const photo = typeof raw.photo === "string" && raw.photo.length < 400000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw.photo) ? raw.photo : null;
   const at = Number(raw.savedAt);
-  return { ...g, savedPrice: Number.isFinite(raw.savedPrice) && raw.savedPrice > 0 ? raw.savedPrice : g.priceEur, savedAt: Number.isFinite(at) && at > 0 ? at : Date.now(), note: typeof raw.note === "string" ? raw.note.slice(0, 1000) : "", photo };
+  return { ...g, savedPrice: Number.isFinite(raw.savedPrice) && raw.savedPrice > 0 ? raw.savedPrice : g.priceEur, savedAt: Number.isFinite(at) && at > 0 ? at : Date.now(), note: typeof raw.note === "string" ? raw.note.slice(0, 1000) : "", list: listName(raw.list), photo };
 }
 function validatePrefs(p) {
   if (!p || typeof p !== "object") return null;
@@ -106,6 +110,14 @@ function validatePrefs(p) {
   if (p.vatMode === "duty" || p.vatMode === "full") out.vatMode = p.vatMode;
   if (Array.isArray(p.selectedCategories)) out.selectedCategories = p.selectedCategories.filter((c) => CATS[c]);
   return out;
+}
+function validateExtra(e) {
+  const x = e && typeof e === "object" ? e : {}, pairs = (o, ok) => Object.fromEntries(Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(ok));
+  return {
+    lists: [...new Set(strings(x.lists).map(listName).filter(Boolean))].slice(0, MAX_LISTS), compare: strings(x.compare).slice(0, MAX_COMPARE),
+    shipping: pairs(x.shipping, ([, v]) => Number.isFinite(v) && v >= 0 && v < 1000), cats: pairs(x.cats, ([k, v]) => CATS[k] && (v === 1 || v === -1)),
+    more: strings(x.more).slice(0, 200), hidden: strings(x.hidden).slice(0, 200),
+  };
 }
 const strings = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string") : []);
 
@@ -130,13 +142,13 @@ function mixShops(list) {
 }
 /* Earphones: everyday wireless ones and wired ones alternate, so one kind never fills the start. */
 const takeTurns = (g) => { const a = g.filter((i) => /Bluetooth/.test(i.specs.connectivity)), b = g.filter((i) => !a.includes(i)), out = []; for (let n = 0; n < Math.max(a.length, b.length); n++) { if (a[n]) out.push(a[n]); if (b[n]) out.push(b[n]); } return out; };
-function rank(items, seenIds, tags, wishlist, salt) {
-  const saw = new Set(seenIds), liked = {}, disliked = {};
+function rank(items, seenIds, tags, wishlist, salt, taste = DEFAULT_EXTRA) {
+  const saw = new Set(seenIds), liked = {}, disliked = {}, more = new Set(taste.more);
   wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
   tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
-  const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) - (saw.has(i.id) ? 10 : 0); };
+  const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) + (more.has(i.brand) ? 0.5 : 0) - (saw.has(i.id) ? 10 : 0); };
   const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops).map((g, n) => (CAT_IDS[n] === "audio" ? takeTurns(g) : g))
-    .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" ? [g.filter((_, i) => i % 2 === 0), g.filter((_, i) => i % 2)] : [g]));   // everyday tech gets two turns per round
+    .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" && !(taste.cats.cool_tech < 0) ? turns(g, 1).flatMap((x) => turns(x, taste.cats.cool_tech)) : turns(g, taste.cats[CAT_IDS[n]] || 0, n)));   // everyday tech gets two turns per round
   const out = [], n = Math.max(0, ...groups.map((g) => g.length));
   for (let r = 0; r < n; r++) for (const g of groups) if (g[r]) out.push(g[r]);
   return [...out.filter((i) => !saw.has(i.id)), ...out.filter((i) => saw.has(i.id))];
@@ -188,8 +200,8 @@ async function copyText(text) {
 }
 function toCsv(list, fees) {
   const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-  const rows = list.map((i) => { const l = landed(i, fees); return [i.name, i.brand, i.mpn, i.category, i.priceEur.toFixed(2), l.low.toFixed(2), l.high.toFixed(2), i.originZone, i.merchant, i.url, i.fetchedAt, new Date(i.savedAt).toISOString(), i.note].map(cell).join(","); });
-  return ["name,brand,mpn,category,price_eur,landed_low_eur,landed_high_eur,origin,merchant,url,price_checked,saved_at,note", ...rows].join("\r\n");
+  const rows = list.map((i) => { const l = landed(i, fees); return [i.name, i.brand, i.mpn, i.category, i.priceEur.toFixed(2), l.low.toFixed(2), l.high.toFixed(2), i.originZone, i.merchant, i.url, i.fetchedAt, new Date(i.savedAt).toISOString(), i.list, i.note].map(cell).join(","); });
+  return ["name,brand,mpn,category,price_eur,landed_low_eur,landed_high_eur,origin,merchant,url,price_checked,saved_at,list,note", ...rows].join("\r\n");
 }
 /* Shrinks a local photo to a small JPEG so a full wishlist stays well below the storage limit. */
 function shrinkPhoto(file) {
@@ -555,7 +567,7 @@ function LandedNote({ item, prefs }) {
   return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : (item.originZone === "eu_store" ? "no import fee expected" : "no extra import fee")}</span>;
 }
 
-const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on, index, total, live }) {
+const Card = React.memo(function Card({ item, prefs, saved, comparing, photo, wishCount, on, index, total, live }) {
   const chips = [item.specs.chipOrDriver, item.specs.connectivity, item.specs.ioOrFeature].filter((x) => x && x !== "—").slice(0, 3);
   const [tone, setTone] = useState(null), [beat, setBeat] = useState(0), tap = useRef(0), sale = saleOf(item);
   const shot = tone && !photo && prefs.externalImgMode, hue = shot && tone.hue !== null ? tone.hue : CATS[item.category].hue;
@@ -580,13 +592,14 @@ const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on
       <button type="button" className={saved ? "saved" : ""} aria-pressed={saved} aria-label={saved ? "Remove from wishlist" : "Save to wishlist"} onClick={() => on.wish(item)}><Icon as={Heart} size={24} fill={saved ? "currentColor" : "none"} /><small>{wishCount}</small></button>
       <button type="button" aria-label="Open quick preview" onClick={() => on.preview(item)}><Icon as={Eye} size={24} /><small>Preview</small></button>
       <button type="button" aria-label="Not interested, hide this" onClick={() => on.skip(item)}><Icon as={X} size={24} /><small>Skip</small></button>
+      <button type="button" className={comparing ? "picked" : ""} aria-pressed={comparing} aria-label={comparing ? "Take out of the comparison" : "Add to the comparison"} onClick={() => on.compare(item)}><Icon as={Scale} size={22} /><small>Compare</small></button>
       <button type="button" aria-label="Copy product link" onClick={() => on.share(item)}><Icon as={Share2} size={22} /><small>Copy</small></button>
       <div className="vf-nav"><button type="button" aria-label="Previous card" disabled={index === 0} onClick={() => on.move(-1)}><Icon as={ChevronUp} /></button><button type="button" aria-label="Next card" onClick={() => on.move(1)}><Icon as={ChevronDown} /></button></div>
     </div>
   </article>;
 });
 
-function PreviewSheet({ item, saved, prefs, onClose, onWish, onPhoto, onSimilar }) {
+function PreviewSheet({ item, saved, prefs, comparing, onClose, onWish, onPhoto, onSimilar, onCompare, onList }) {
   const l = landed(item, prefs.includeEuFees);
   const low = l.kind === "fees", specs = item.specs;
   const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], [item.category === "cool_tech" ? "Key figures" : item.category === "audio" ? "Driver" : "Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], [item.category === "cool_tech" || item.category === "audio" ? "Features" : "I/O and features", specs.ioOrFeature], ["Power", specs.power]];
@@ -596,6 +609,8 @@ function PreviewSheet({ item, saved, prefs, onClose, onWish, onPhoto, onSimilar 
     <h3 className="vf-title">{item.name}</h3><p>{item.hook}</p>
     <div className="vf-row"><OutLink className="vf-btn main" href={item.url}><Icon as={ExternalLink} size={17} />Open at {item.merchant}</OutLink>
       <Btn icon={Heart} onClick={() => onWish(item)}>{saved ? "Saved, remove" : "Save"}</Btn>
+      {saved && <Btn icon={Folder} onClick={onList}>{saved.list || "Add to a list"}</Btn>}
+      <Btn icon={Scale} aria-pressed={comparing} className={comparing ? "on" : ""} onClick={() => onCompare(item)}>{comparing ? "In comparison" : "Compare"}</Btn>
       <Btn icon={Search} onClick={() => onSimilar(item)}>Find similar</Btn></div>
     <h4>Specs</h4>
     <table><tbody>{rows.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>
@@ -696,26 +711,174 @@ function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor })
   </Sheet>;
 }
 
-function WishSheet({ list, prefs, onClose, onOpen, onDelete, onNote, onImport, toast }) {
+/* ───────────── Explore: gifts, comparison, lists, orders per shop, taste ───────────── */
+const PERSON_ICONS = { music: Music, gamer: Gamepad2, desk: Laptop, travel: Plane, home: Home, photo: Camera, learn: GraduationCap, maker: Wrench };
+const GIFT_BUDGETS = [25, 50, 100, 150, 200], LIST_IDEAS = ["Desk setup", "Next project", "Gifts", "Someday"];
+const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low); };
+const Thumb = ({ item, prefs, onOpen }) => <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} photo={item.photo} exportMode={prefs.externalImgMode} /></button>;
+
+function ExploreSheet({ compared, saved, lists, go, onClose }) {
+  const tiles = [
+    [Gift, 325, "Gift finder", "Pick a person and a budget, get ten ideas", { type: "gift" }],
+    [Scale, 198, "Compare", compared ? `${compared} picked so far` : "Two or three gadgets side by side", { type: "compare" }],
+    [Folder, 44, "My lists", lists ? `${lists} ${lists === 1 ? "list" : "lists"}` : "Sort what you saved", { type: "wishlist", view: "items" }],
+    [ShoppingBasket, 158, "Smart basket", saved ? "Your wishlist as orders, shop by shop" : "Save a few gadgets first", { type: "wishlist", view: "shops" }],
+    [Sparkles, 268, "Your taste", "See it, and steer the feed", { type: "taste" }],
+    [Link2, 18, "From link", "Find what a video or page shows", { type: "link", first: "" }],
+  ];
+  return <Sheet title="Explore" onClose={onClose}>
+    <div className="vf-tiles">{tiles.map(([icon, hue, name, hint, next]) => <button type="button" key={name} style={{ "--hue": hue }} onClick={() => go(next)}><Icon as={icon} size={24} /><b>{name}</b><small>{hint}</small></button>)}</div>
+  </Sheet>;
+}
+
+function GiftSheet({ items, prefs, cost, savedById, onClose, onOpen, onWish }) {
+  const [who, setWho] = useState(null), [budget, setBudget] = useState(50), [page, setPage] = useState(0), out = useRef(null);
+  const { list, total } = useMemo(() => (who ? giftIdeas(items, who, budget, cost, page) : { list: [], total: 0 }), [items, who, budget, page, prefs]);
+  const next = GIFT_BUDGETS.find((b) => b > budget);
+  const pick = (set, v) => { set(v); setPage(0); };
+  useEffect(() => { if (who && out.current) out.current.scrollIntoView({ block: "start", behavior: "auto" }); }, [who, page]);
+  return <Sheet title="Gift finder" onClose={onClose}>
+    <h4>Who is it for?</h4>
+    <div className="vf-cats">{PEOPLE.map((p, n) => <button type="button" key={p.id} style={{ "--hue": (n * 47 + 20) % 360 }} aria-pressed={who === p.id} onClick={() => pick(setWho, p.id)}><Icon as={PERSON_ICONS[p.id]} />{p.label}</button>)}</div>
+    <div ref={out}><h4>How much, at most?</h4></div>
+    <div className="vf-pick">{GIFT_BUDGETS.map((b) => <button type="button" key={b} aria-pressed={budget === b} onClick={() => pick(setBudget, b)}>€{b}</button>)}</div>
+    {!who && <p className="vf-fine">Choose a person and ten ideas appear here. Prices include the estimated import fees{prefs.includeEuFees ? "" : " only when the landed cost switch is on"}, not shipping.</p>}
+    {who && <><h4 role="status">{total ? `${total} ${total === 1 ? "idea" : "ideas"} for a ${PEOPLE.find((p) => p.id === who).label.toLowerCase()} up to €${budget}` : `Nothing fitting up to €${budget}`}</h4>
+      <ul className="vf-wish">{list.map((i) => { const saved = savedById.has(i.id); return <li key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} />
+        <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} /></p><small className="vf-why">{i.merchant}</small></div>
+        <button type="button" className={"vf-icon" + (saved ? " saved" : "")} aria-pressed={saved} aria-label={`${saved ? "Remove" : "Save"} ${i.name}`} onClick={() => onWish(i)}><Icon as={Heart} size={19} fill={saved ? "currentColor" : "none"} /></button></li>; })}</ul>
+      <div className="vf-row">{total > 10 && <Btn icon={Shuffle} className="main" onClick={() => setPage(page + 1)}>Show others</Btn>}
+        {total < 10 && next && <Btn className={total ? "" : "main"} onClick={() => pick(setBudget, next)}>Try up to €{next}</Btn>}</div>
+      {list.length > 0 && <p className="vf-fine">Tap a photo to see more. Check the delivery time at the shop before a birthday.</p>}</>}
+  </Sheet>;
+}
+
+function CompareSheet({ list, prefs, wishlist, pool, savedById, onClose, onOpen, onCompare, onWish }) {
+  const has = new Set(list.map((i) => i.id)), room = MAX_COMPARE - list.length;
+  const ideas = useMemo(() => (list.length && room > 0 ? similarTo(list[0], pool).filter((i) => !has.has(i.id)).slice(0, 4) : []), [list.map((i) => i.id).join(), pool]);
+  const mine = wishlist.filter((w) => !has.has(w.id)).slice(0, 8);
+  const full = (i) => effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode), low = Math.min(...list.map(full));
+  const val = (v) => (v && v !== "—" ? v : "Not stated");
+  const rows = [
+    ["Full cost, est.", (i) => <><strong>{fullPrice(i, prefs)}</strong>{list.length > 1 && full(i) === low && <em>Cheapest</em>}</>, () => true],
+    ["Shop price", (i) => eur(i.priceEur), () => true],
+    ["Ships from", (i) => <>{ORIGINS[i.originZone].label}<small>{ORIGINS[i.originZone].note}</small></>, () => true],
+    ["Shop", (i) => <>{i.merchant}{i.rated > 0 && <small>Rated {i.rated}/5</small>}</>, () => true],
+    ["On offer", (i) => (saleOf(i) ? `${saleOf(i)}% off` : "No"), (i) => saleOf(i) > 0],
+    ["Type", (i) => CATS[i.category].label, () => new Set(list.map((i) => i.category)).size > 1],
+    ["Chip or driver", (i) => val(i.specs.chipOrDriver), (i) => i.specs.chipOrDriver !== "—"], ["Connectivity", (i) => val(i.specs.connectivity), (i) => i.specs.connectivity !== "—"],
+    ["Features", (i) => val(i.specs.ioOrFeature), (i) => i.specs.ioOrFeature !== "—"], ["Power", (i) => val(i.specs.power), (i) => i.specs.power !== "—"],
+    ["In short", (i) => i.hook, () => true], ["Watch out", (i) => i.caveat, () => true],
+  ].filter(([, , show]) => list.some(show));
+  const add = (title, from) => from.length > 0 && <><h4>{title}</h4><ul className="vf-adds">{from.map((i) => <li key={i.id}><button type="button" onClick={() => onCompare(i)}><span className="vf-thumb"><Visual item={i} photo={i.photo} exportMode={prefs.externalImgMode} /></span><span><b>{clip(i.name, 60)}</b><small>{eur(i.priceEur)}</small></span><Icon as={Plus} /></button></li>)}</ul></>;
+  return <Sheet title="Compare" onClose={onClose}>
+    {!list.length && <p>Tap <b>Compare</b> on any card, or pick from your wishlist below. You can put two or three side by side.</p>}
+    {list.length > 0 && <div className="vf-vs"><table style={{ "--n": list.length }}>
+      <thead><tr>{list.map((i) => <th scope="col" key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} /><b>{i.name}</b>
+        <span className="vf-vsb"><button type="button" className={"vf-icon" + (savedById.has(i.id) ? " saved" : "")} aria-pressed={savedById.has(i.id)} aria-label={`${savedById.has(i.id) ? "Remove from wishlist:" : "Save"} ${i.name}`} onClick={() => onWish(i)}><Icon as={Heart} size={18} fill={savedById.has(i.id) ? "currentColor" : "none"} /></button><button type="button" className="vf-icon" aria-label={`Take out ${i.name}`} onClick={() => onCompare(i)}><Icon as={X} size={18} /></button></span></th>)}</tr></thead>
+      {rows.map(([name, show]) => <tbody key={name}><tr className="cap"><th scope="rowgroup" colSpan={list.length}>{name}</th></tr><tr>{list.map((i) => <td key={i.id}>{show(i)}</td>)}</tr></tbody>)}
+      <tbody><tr>{list.map((i) => <td key={i.id}><OutLink className="vf-btn main" href={i.url}>Open shop</OutLink></td>)}</tr></tbody></table></div>}
+    {list.length > 0 && <p className="vf-fine">Costs leave out shipping. "Not stated" means the shop's text didn't say.</p>}
+    {room > 0 && <>{add(list.length ? "Add from your wishlist" : "From your wishlist", mine)}{add("Similar gadgets", ideas)}</>}
+  </Sheet>;
+}
+
+function TasteSheet({ taste, extra, setExtra, onClose, onFeed }) {
+  const top = Math.max(1, ...taste.cats.map((c) => c[1])), n = new Map(taste.cats), brands = [...new Set([...extra.more, ...taste.brands.slice(0, 10).map((b) => b[0])])].filter((b) => !extra.hidden.includes(b));
+  const cold = taste.skippedBrands.filter(([b, c]) => c > 1 && !extra.hidden.includes(b)).slice(0, 6);
+  const setCat = (c, v) => setExtra((x) => { const cats = { ...x.cats }; if (v) cats[c] = v; else delete cats[c]; return { cats }; });
+  const flip = (b) => setExtra((x) => ({ more: x.more.includes(b) ? x.more.filter((y) => y !== b) : [...x.more, b] }));
+  const hide = (b, on) => setExtra((x) => ({ hidden: on ? [...x.hidden, b] : x.hidden.filter((y) => y !== b), more: x.more.filter((y) => y !== b) }));
+  const steered = Object.keys(extra.cats).length + extra.more.length + extra.hidden.length;
+  const fav = taste.cats[0];
+  return <Sheet title="Your taste" onClose={onClose}>
+    <p>{taste.saved ? <>You saved <b>{taste.saved}</b> and skipped <b>{taste.skipped}</b>. You like <b>{CATS[fav[0]].label}</b> most, usually around <b>{eur(taste.typical)}</b>.</> : "Save gadgets you like and skip the others, and your taste shows up here. You can already steer the feed below."}</p>
+    <h4>What should the feed show?</h4>
+    <ul className="vf-steer">{CAT_IDS.map((c) => <li key={c} style={{ "--hue": CATS[c].hue }}><div><b><Icon as={CATS[c].icon} size={16} />{CATS[c].label}</b><small>{n.get(c) || 0} saved</small><i style={{ width: `${((n.get(c) || 0) / top) * 100}%` }} /></div>
+      <div className="vf-seg" role="group" aria-label={`Show ${CATS[c].label}`}>{[[-1, "Less"], [0, "Normal"], [1, "More"]].map(([v, l]) => <button type="button" key={v} aria-pressed={(extra.cats[c] || 0) === v} onClick={() => setCat(c, v)}>{l}</button>)}</div></li>)}</ul>
+    {brands.length > 0 && <><h4>Brands you save</h4><p className="vf-fine">Tap one to see it earlier in the feed.</p><div className="vf-pick words">{brands.map((b) => <button type="button" key={b} aria-pressed={extra.more.includes(b)} onClick={() => flip(b)}>{extra.more.includes(b) && <Icon as={Check} size={15} />}{b}</button>)}</div></>}
+    {cold.length > 0 && <><h4>Brands you often skip</h4><p className="vf-fine">Tap one to hide it completely.</p><div className="vf-pick words">{cold.map(([b, c]) => <button type="button" key={b} aria-label={`Hide ${b}`} onClick={() => hide(b, true)}><Icon as={EyeOff} size={15} />{b}<small>{c} skipped</small></button>)}</div></>}
+    {extra.hidden.length > 0 && <><h4>Hidden brands</h4><p className="vf-fine">Tap one to bring it back.</p><div className="vf-pick words">{extra.hidden.map((b) => <button type="button" key={b} aria-label={`Show ${b} again`} onClick={() => hide(b, false)}><Icon as={Plus} size={15} />{b}</button>)}</div></>}
+    <div className="vf-row"><Btn className="main" onClick={onFeed}>See my feed</Btn>{steered > 0 && <Btn icon={RefreshCw} onClick={() => setExtra({ cats: {}, more: [], hidden: [] })}>Back to normal</Btn>}</div>
+    <p className="vf-fine">Worked out on this phone from your hearts and skips. Nothing is sent anywhere.</p>
+  </Sheet>;
+}
+
+function NewList({ lists, onAdd, label = "New list" }) {
+  const [name, setName] = useState(""), done = (v) => { const n = onAdd(v); if (n) setName(""); };
+  const ideas = LIST_IDEAS.filter((x) => !lists.some((l) => l.toLowerCase() === x.toLowerCase())).slice(0, 3);
+  return <form className="vf-new" onSubmit={(e) => { e.preventDefault(); if (name.trim()) done(name); }}>
+    <div className="vf-find"><input id="vf-list" aria-label={label} placeholder="Name a new list" maxLength={30} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} /><Btn type="submit" className="main" disabled={!name.trim()}>Create</Btn></div>
+    {!name && ideas.length > 0 && <div className="vf-pick words">{ideas.map((x) => <button type="button" key={x} onClick={() => done(x)}><Icon as={Plus} size={15} />{x}</button>)}</div>}
+  </form>;
+}
+function ListSheet({ item, lists, onPick, onAddList, onClose }) {
+  return <Sheet title="Add to a list" onClose={onClose}>
+    <p className="vf-src">{item.name}</p>
+    {lists.length > 0 && <div className="vf-cats">{lists.map((l) => <button type="button" key={l} aria-pressed={item.list === l} onClick={() => onPick(item.list === l ? "" : l)}><Icon as={item.list === l ? Check : Folder} />{l}</button>)}</div>}
+    <h4>{lists.length ? "Or make a new one" : "Make your first list"}</h4>
+    <NewList lists={lists} onAdd={(v) => { const n = onAddList(v); if (n) onPick(n); return n; }} />
+  </Sheet>;
+}
+
+function Basket({ list, prefs, extra, setExtra, pool, onOpen, onShop }) {
+  const b = basketOf(list, extra.shipping, { on: prefs.includeEuFees, duty: DUTY_EUR, handling: HANDLING_EUR, vat: VAT_IT, limit: EU_LIMIT });
+  const setShip = (name, v) => setExtra((x) => { const shipping = { ...x.shipping }, n = parseFloat(String(v).replace(",", ".")); if (Number.isFinite(n) && n >= 0 && n < 1000) shipping[name] = n; else delete shipping[name]; return { shipping }; });
+  const many = b.shops.filter((s) => s.items.length > 1 || b.shops.length === 1).map((s) => s.name), saved = new Set(list.map((i) => i.id));
+  /* A gadget that is alone in its order may have a close match at a shop that already gets an order. */
+  const swap = useMemo(() => new Map(b.shops.filter((s) => s.items.length === 1 && many.length && !many.includes(s.name)).map((s) => { const i = s.items[0], near = pool.filter((x) => x.category === i.category && many.includes(x.merchant) && !saved.has(x.id) && x.priceEur < i.priceEur * 1.4 && x.priceEur > i.priceEur * 0.5); return [s.name, near.length ? similarTo(i, near)[0] : null]; })), [list, pool]);
+  return <>
+    <div className="vf-sum"><div><small>{b.shops.length} {b.shops.length === 1 ? "order" : "orders"}, {list.length} {list.length === 1 ? "gadget" : "gadgets"}</small><strong>{eur(b.goods)}</strong></div>
+      {b.high > 0 && <div><small>Import fees, est.</small><strong className="amb">{eur(b.low)}–{eur(b.high)}</strong></div>}
+      <div><small>Shipping{b.unknown ? `, ${b.unknown} to fill in` : ""}</small><strong>{b.unknown === b.shops.length ? "€ ?" : eur(b.ship)}</strong></div></div>
+    <p className="vf-fine">Everything from one shop travels in one order, so you pay that shop's shipping once. Look up its cost to Italy at checkout, type it here and the totals follow.</p>
+    {b.shops.map((s) => { const total = s.goods + (s.ship || 0), near = swap.get(s.name); return <section className="vf-order" key={s.name} aria-label={`Order from ${s.name}`}>
+      <header><div><b>{s.name}</b><small>{ORIGINS[s.zone].label}, {s.items.length} {s.items.length === 1 ? "gadget" : "gadgets"}</small></div><strong>{s.high > 0 ? `${eur(total + s.low)}–${eur(total + s.high)}` : eur(total)}</strong></header>
+      <ul>{s.items.map((i) => <li key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} /><span>{i.name}</span><OutLink href={i.url}>{eur(i.priceEur)}</OutLink></li>)}</ul>
+      <label className="vf-field">Shipping<span><i>€</i><input type="text" inputMode="decimal" aria-label={`Shipping from ${s.name}`} placeholder="?" defaultValue={s.ship === null ? "" : String(s.ship)} onChange={(e) => setShip(s.name, e.target.value)} /></span></label>
+      {s.items.length > 1 && s.ship > 0 && <p className="vf-tip"><Icon as={Check} size={16} />Together you pay {eur(s.ship)} shipping once, not {s.items.length} times.</p>}
+      {s.over && <p className="vf-tip warn"><Icon as={AlertCircle} size={16} />This order is over €150, so normal duty applies instead of the flat fee. It isn't in the total.</p>}
+      {near && <div className="vf-tip"><Icon as={Package} size={16} /><span>You already order from {near.merchant}, and it has something similar: <button type="button" onClick={() => onOpen(near)}>{clip(near.name, 60)}, {eur(near.priceEur)}</button></span></div>}
+      <div className="vf-row"><Btn icon={Plus} onClick={() => onShop(s.name)}>More from {s.name}</Btn></div>
+    </section>; })}
+  </>;
+}
+
+function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onClose, onOpen, onDelete, onNote, onImport, toast, onCompare, onPickList, onSetList, onAddList, onRename, onRemove, onShop }) {
+  const [view, setView] = useState(start.view || "items"), [picked, setPicked] = useState(null), [making, setMaking] = useState(false), [naming, setNaming] = useState(null);
+  const name = lists.includes(picked) ? picked : null, list = name ? all.filter((i) => i.list === name) : all, others = name ? all.filter((i) => i.list !== name) : [];
   const sum = list.reduce((a, i) => { const l = landed(i, prefs.includeEuFees); return { b: a.b + i.priceEur, lo: a.lo + l.low, hi: a.hi + l.high, t: a.t || l.kind === "tariff" }; }, { b: 0, lo: 0, hi: 0, t: false });
   const json = () => JSON.stringify({ app: "voltflow", version: 1, exportedAt: new Date().toISOString(), items: list }, null, 2);
   const save = async (name, text, mime) => { try { await saveFile(name, text, mime); } catch { toast("The file wasn't saved. Try Copy JSON instead."); } };
   const read = (f) => { const fr = new FileReader(); fr.onload = () => onImport(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
-  return <Sheet title={`Wishlist (${list.length})`} onClose={onClose}>
-    {list.length > 0 && <div className="vf-sum"><div><small>Base total</small><strong>{eur(sum.b)}</strong></div><div><small>Landed total, est.</small><strong className={sum.hi > sum.b ? "amb" : ""}>{sum.hi > sum.b ? `${eur(sum.lo)}–${eur(sum.hi)}` : eur(sum.b)}</strong></div></div>}
-    {sum.t && <p className="vf-fine">An item over €150 also pays the normal tariff, which this total leaves out.</p>}
-    {!list.length && <p className="vf-empty">Nothing saved yet. Tap the heart on a card and it will wait for you here.</p>}
-    <ul className="vf-wish">{list.map((i) => { const over = prefs.maxPrice !== null && effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode) > prefs.maxPrice; return <li key={i.id}>
-      <button type="button" className="vf-thumb" aria-label={`Preview ${i.name}`} onClick={() => onOpen(i)}><Visual item={i} photo={i.photo} exportMode={prefs.externalImgMode} /></button>
+  const choose = (l) => { setPicked(l); setMaking(false); setNaming(null); };
+  return <Sheet title={`Wishlist (${all.length})`} onClose={onClose}>
+    {all.length > 0 && <>
+      <div className="vf-seg wide" role="group" aria-label="View">{[["items", "Gadgets"], ["shops", "Orders by shop"]].map(([v, l]) => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
+      <div className="vf-tabs" role="group" aria-label="Lists"><button type="button" aria-pressed={!name && !making} onClick={() => choose(null)}>All <small>{all.length}</small></button>
+        {lists.map((l) => <button type="button" key={l} aria-pressed={name === l && !making} onClick={() => choose(l)}>{l} <small>{all.filter((i) => i.list === l).length}</small></button>)}
+        <button type="button" aria-pressed={making} onClick={() => setMaking(!making)}><Icon as={Plus} size={15} />New list</button></div>
+      {making && <NewList lists={lists} onAdd={(v) => { const n = onAddList(v); if (n) choose(n); return n; }} />}
+      {name && !making && (naming === null ? <div className="vf-row"><Btn icon={Pencil} onClick={() => setNaming(name)}>Rename</Btn><Btn icon={Trash2} onClick={() => { onRemove(name); choose(null); }}>Delete list</Btn></div>
+        : <form className="vf-find" onSubmit={(e) => { e.preventDefault(); setPicked(onRename(name, naming)); setNaming(null); }}><input aria-label="New name for this list" maxLength={30} value={naming} onChange={(e) => setNaming(e.target.value)} /><Btn type="submit" className="main" disabled={!naming.trim()}>Save</Btn></form>)}</>}
+    {list.length > 0 && view === "items" && <div className="vf-sum"><div><small>Base total</small><strong>{eur(sum.b)}</strong></div><div><small>Landed total, est.</small><strong className={sum.hi > sum.b ? "amb" : ""}>{sum.hi > sum.b ? `${eur(sum.lo)}–${eur(sum.hi)}` : eur(sum.b)}</strong></div></div>}
+    {sum.t && view === "items" && <p className="vf-fine">An item over €150 also pays the normal tariff, which this total leaves out.</p>}
+    {!all.length && <p className="vf-empty">Nothing saved yet. Tap the heart on a card and it will wait for you here, ready to sort into lists and orders.</p>}
+    {all.length > 0 && !list.length && <p className="vf-empty">{name} is empty. Tap a gadget below to put it here.</p>}
+    {view === "shops" && list.length > 0 && <Basket key={name || ""} list={list} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onOpen={onOpen} onShop={onShop} />}
+    {view === "items" && <ul className="vf-wish">{list.map((i) => { const over = prefs.maxPrice !== null && effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode) > prefs.maxPrice, on = extra.compare.includes(i.id); return <li key={i.id}>
+      <Thumb item={i} prefs={prefs} onOpen={onOpen} />
       <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} />{over && <em>Over Budget</em>}</p>
         {i.priceEur !== i.savedPrice && <p className={i.priceEur < i.savedPrice ? "vf-down" : "vf-up"}>{i.priceEur < i.savedPrice ? "Down" : "Up"} {eur(Math.abs(i.savedPrice - i.priceEur))} since you saved it</p>}
         <OutLink href={i.url}>{i.merchant}</OutLink>
+        <div className="vf-acts"><button type="button" aria-label={i.list ? `List of ${i.name}: ${i.list}` : `Add ${i.name} to a list`} onClick={() => onPickList(i.id)}><Icon as={Folder} size={15} />{i.list || "Add to list"}</button><button type="button" aria-pressed={on} aria-label={`Compare ${i.name}`} onClick={() => onCompare(i)}><Icon as={on ? Check : Scale} size={15} />Compare</button></div>
         <textarea rows="1" aria-label={`Note for ${i.name}`} placeholder="Add a note" maxLength={1000} value={i.note} onChange={(e) => onNote(i.id, e.target.value)} /></div>
-      <button type="button" className="vf-icon" aria-label={`Delete ${i.name}`} onClick={() => onDelete(i)}><Icon as={Trash2} size={18} /></button></li>; })}</ul>
-    <div className="vf-row">{list.length > 0 && <><Btn icon={Download} onClick={() => save("voltflow-wishlist.json", json(), "application/json")}>Export JSON</Btn>
+      <button type="button" className="vf-icon" aria-label={`Delete ${i.name}`} onClick={() => onDelete(i)}><Icon as={Trash2} size={18} /></button></li>; })}</ul>}
+    {name && !making && view === "items" && others.length > 0 && <><h4>Add to {name}</h4><ul className="vf-adds">{others.map((i) => <li key={i.id}><button type="button" onClick={() => onSetList([i.id], name)}><span className="vf-thumb"><Visual item={i} photo={i.photo} exportMode={prefs.externalImgMode} /></span><span><b>{clip(i.name, 60)}</b><small>{i.list ? `Now in ${i.list}` : eur(i.priceEur)}</small></span><Icon as={Plus} /></button></li>)}</ul></>}
+    {view === "items" && <div className="vf-row">{list.length > 0 && <><Btn icon={Download} onClick={() => save("voltflow-wishlist.json", json(), "application/json")}>Export JSON</Btn>
       <Btn icon={Download} onClick={() => save("voltflow-wishlist.csv", toCsv(list, prefs.includeEuFees), "text/csv;charset=utf-8")}>Export CSV</Btn>
       <Btn onClick={async () => toast((await copyText(json())) ? "Wishlist JSON copied" : "Copying is blocked here")}>Copy JSON</Btn></>}
-      <label className="vf-btn"><Icon as={Upload} size={17} />Import JSON<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) read(f); }} /></label></div>
+      <label className="vf-btn"><Icon as={Upload} size={17} />Import JSON<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) read(f); }} /></label></div>}
   </Sheet>;
 }
 
@@ -737,6 +900,8 @@ const isInstalled = () => window.matchMedia("(display-mode: standalone)").matche
 
 /* The feed can hold one gadget several times once it loops: `slot` tells those copies apart. */
 const slotOf = (i) => i.slot || i.id;
+const stackOf = (s) => (s ? [...stackOf(s.back), s] : []);
+const depthOf = (s) => (s ? 1 + depthOf(s.back) : 0);
 const LOOP_MIN = 2;   // a single item, and searches, end instead of looping
 const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
 const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
@@ -750,6 +915,7 @@ export default function VoltFlow() {
   const [feed, setFeed] = useState([]);
   const [wishlist, setWishlist] = useState([]);
   const [seen, setSeen] = useState({ keys: [], dismissed: [], tags: [] });
+  const [extra, setExtraRaw] = useState(DEFAULT_EXTRA);
   const [active, setActive] = useState(0);
   const [cardH, setCardH] = useState(0);
   const [sheet, setSheet] = useState(null);            // {type, item?}
@@ -763,7 +929,7 @@ export default function VoltFlow() {
 
   const scroller = useRef(null), mainRef = useRef(null);
   const activeId = useRef(null), lastLoad = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0), goTop = useRef(null), toldMore = useRef("");
-  const baseline = useRef({}), writable = useRef({}), touched = useRef(false), timers = useRef({}), pending = useRef({});
+  const baseline = useRef({}), writable = useRef({}), touched = useRef(false), touchedExtra = useRef(false), timers = useRef({}), pending = useRef({});
   const latest = useRef({});
 
   /* Feed derivation: the budget is enforced here for every card. */
@@ -786,7 +952,13 @@ export default function VoltFlow() {
   }, [feed, dismissed, prefs, query]);
   const savedById = useMemo(() => new Map(wishlist.map((w) => [w.id, w])), [wishlist]);
   const raiseTo = useMemo(() => { if (!over.length) return null; const m = Math.min(...over); return PRESETS.find((p) => p >= m) || Math.ceil(m); }, [over]);
-  latest.current = { prefs, feed, seen, visible, active, wishlist, savedById, sheet, dismissed };
+  const byId = useMemo(() => new Map([...(catalog ? catalog.items : []), ...wishlist].map((i) => [i.id, i])), [catalog, wishlist]);
+  latest.current = { prefs, feed, seen, visible, active, wishlist, savedById, sheet, dismissed, extra, compared: extra.compare.map((id) => byId.get(id)).filter(Boolean), lists: [...new Set([...extra.lists, ...wishlist.map((w) => w.list).filter(Boolean)])] };
+  /* Everything the feed may show: hidden brands are left out here. */
+  const hiddenKey = extra.hidden.join("|"), tasteKey = JSON.stringify([extra.cats, extra.more, extra.hidden]);
+  const pool = useMemo(() => { const h = new Set(extra.hidden); return !catalog ? [] : h.size ? catalog.items.filter((i) => !h.has(i.brand)) : catalog.items; }, [catalog, hiddenKey]);
+  const { lists, compared } = latest.current;
+  const setExtra = useCallback((p) => { touchedExtra.current = true; setExtraRaw((c) => ({ ...c, ...(typeof p === "function" ? p(c) : p) })); }, []);
 
   const toast = useCallback((msg, action) => setToast({ msg, action, id: Date.now() + Math.random() }), []);
   useEffect(() => { if (!toastMsg) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); }, [toastMsg]);
@@ -799,17 +971,19 @@ export default function VoltFlow() {
   useEffect(() => {
     let dead = false;
     (async () => {
-      const [p, w, s] = await Promise.all([loadKey(KEYS.prefs), loadKey(KEYS.wishlist), loadKey(KEYS.seen)]);
+      const [p, w, s, x] = await Promise.all([loadKey(KEYS.prefs), loadKey(KEYS.wishlist), loadKey(KEYS.seen), loadKey(KEYS.extra)]);
       if (dead) return;
       const vp = validatePrefs(p.value);
       if (vp && !touched.current) setPrefs(vp);
+      const vx = validateExtra(x.value);
+      if (!touchedExtra.current) setExtraRaw(vx);
       const vw = (Array.isArray(w.value) ? w.value : []).map(validateSaved).filter(Boolean);
       setWishlist((cur) => [...cur, ...vw.filter((x) => !cur.some((c) => c.id === x.id))]);
       const sv = { keys: strings((s.value || {}).keys), dismissed: strings((s.value || {}).dismissed), tags: strings((s.value || {}).tags) };
-      baseline.current = { [KEYS.prefs]: JSON.stringify(vp || DEFAULT_PREFS), [KEYS.wishlist]: JSON.stringify(vw), [KEYS.seen]: JSON.stringify(sv) };
+      baseline.current = { [KEYS.prefs]: JSON.stringify(vp || DEFAULT_PREFS), [KEYS.wishlist]: JSON.stringify(vw), [KEYS.seen]: JSON.stringify(sv), [KEYS.extra]: JSON.stringify(vx) };
       setSeen((cur) => ({ keys: [...new Set([...sv.keys, ...cur.keys])].slice(-MAX_SEEN), dismissed: [...new Set([...sv.dismissed, ...cur.dismissed])].slice(-MAX_SEEN), tags: [...sv.tags, ...cur.tags].slice(-60) }));
-      writable.current = { [KEYS.prefs]: p.ok, [KEYS.wishlist]: w.ok, [KEYS.seen]: s.ok };
-      setStorage(p.ok && w.ok && s.ok ? "ready" : "memory");
+      writable.current = { [KEYS.prefs]: p.ok, [KEYS.wishlist]: w.ok, [KEYS.seen]: s.ok, [KEYS.extra]: x.ok };
+      setStorage(p.ok && w.ok && s.ok && x.ok ? "ready" : "memory");
     })();
     return () => { dead = true; };
   }, []);
@@ -839,6 +1013,7 @@ export default function VoltFlow() {
   }, [flush]);
   useEffect(() => persist(KEYS.prefs, prefs), [prefs, storage === "loading", persist]);
   useEffect(() => persist(KEYS.wishlist, wishlist), [wishlist, storage === "loading", persist]);
+  useEffect(() => persist(KEYS.extra, extra), [extra, storage === "loading", persist]);
   useEffect(() => persist(KEYS.seen, seen), [seen, storage === "loading", persist]);
   useEffect(() => { if (storage === "error") toast("Saving failed. Export your wishlist to keep a copy."); }, [storage, toast]);
   useEffect(() => {
@@ -888,8 +1063,26 @@ export default function VoltFlow() {
   const wish = useCallback((item) => {
     const had = latest.current.savedById.get(item.id);
     if (had) { setWishlist((w) => w.filter((x) => x.id !== item.id)); toast("Removed from wishlist", { label: "Undo", run: () => setWishlist((w) => (w.some((x) => x.id === had.id) ? w : [had, ...w])) }); }
-    else setWishlist((w) => [{ ...item, slot: undefined, round: undefined, old: undefined, pin: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
+    else {
+      setWishlist((w) => [{ ...item, slot: undefined, round: undefined, old: undefined, pin: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", list: "", photo: null }, ...w]);
+      if (latest.current.lists.length) toast("Saved to your wishlist", { label: "Add to a list", run: () => push({ type: "list", id: item.id }) });
+    }
   }, [toast]);
+  /* A sheet opened from another sheet remembers it, so closing goes one step back. */
+  const push = useCallback((next) => setSheet((s) => ({ ...next, back: s })), []);
+  const compare = useCallback((item) => {
+    const c = latest.current.compared, on = c.some((i) => i.id === item.id), open = { label: "Compare now", run: () => push({ type: "compare" }) };
+    if (!on && c.length >= MAX_COMPARE) { toast("You can compare three at a time.", open); return; }
+    setExtra({ compare: on ? c.filter((i) => i.id !== item.id).map((i) => i.id) : [...c.map((i) => i.id), item.id] });
+    if (latest.current.sheet && latest.current.sheet.type === "compare") { setToast(null); return; }   // the table itself shows the change
+    if (on) toast("Taken out of the comparison");
+    else if (c.length) toast(`${c.length + 1} gadgets ready to compare`, open);
+    else toast("Added. Pick one or two more to compare.");
+  }, [toast, push, setExtra]);
+  const setList = useCallback((ids, name) => { const s = new Set(ids); setWishlist((w) => w.map((x) => (s.has(x.id) ? { ...x, list: name } : x))); }, []);
+  const addList = useCallback((name) => { const n = listName(name); if (!n) return ""; const same = latest.current.lists.find((l) => l.toLowerCase() === n.toLowerCase()); if (same) return same; if (latest.current.lists.length >= MAX_LISTS) { toast("That's the most lists you can have."); return ""; } setExtra((c) => ({ lists: [...c.lists, n] })); return n; }, [toast, setExtra]);
+  const renameList = (from, to) => { const n = listName(to); if (!n || n === from) return from; const all = latest.current.lists; if (all.some((l) => l !== from && l.toLowerCase() === n.toLowerCase())) { toast("You already have a list with that name."); return from; } setExtra({ lists: all.map((l) => (l === from ? n : l)) }); setWishlist((w) => w.map((x) => (x.list === from ? { ...x, list: n } : x))); return n; };
+  const removeList = (name) => { const ids = latest.current.wishlist.filter((x) => x.list === name).map((x) => x.id), before = latest.current.lists; setExtra({ lists: before.filter((l) => l !== name) }); setList(ids, ""); toast(`${name} deleted. Its gadgets are still saved.`, { label: "Undo", run: () => { setExtra({ lists: before }); setList(ids, name); } }); };
   const skip = useCallback((item) => {
     const tag = item.category + item.brand;
     setSeen((s) => ({ ...s, dismissed: [...s.dismissed, item.id].slice(-MAX_SEEN), tags: [...s.tags, tag].slice(-60) }));
@@ -897,7 +1090,7 @@ export default function VoltFlow() {
   }, [toast]);
   const share = useCallback(async (item) => toast((await copyText(item.url)) ? "Product link copied" : "Copying is blocked here. Open the shop link instead."), [toast]);
   const preview = useCallback((item) => setSheet({ type: "preview", item }), []);
-  const cardActions = useMemo(() => ({ wish, skip, share, preview, move }), [wish, skip, share, preview, move]);
+  const cardActions = useMemo(() => ({ wish, skip, share, preview, move, compare }), [wish, skip, share, preview, move, compare]);
   const setPhoto = async (item, file) => {
     try { const photo = file ? await shrinkPhoto(file) : null; setWishlist((w) => w.map((x) => (x.id === item.id ? { ...x, photo } : x))); }
     catch { toast("That image couldn't be opened."); }
@@ -930,11 +1123,11 @@ export default function VoltFlow() {
     document.addEventListener("visibilitychange", back); window.addEventListener("online", online);
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("online", online); };
   }, [loadCatalog]);
-  const hydrated = storage !== "loading";
+  const hydrated = storage !== "loading";   // the taste is loaded in the same step, so the first feed already follows it
   /* Fresh order without loop copies. The card being read stays on screen, at the top. */
   const rebuild = () => {
     const { wishlist: w, feed: f } = latest.current, s = withNoted(latest.current.seen), here = f.find((i) => slotOf(i) === activeId.current);
-    const saw = new Set(s.keys), list = rank(catalog.items, s.keys, s.tags, w, salt).map((i) => (saw.has(i.id) ? { ...i, old: true } : i));
+    const saw = new Set(s.keys), list = rank(pool, s.keys, s.tags, w, salt, latest.current.extra).map((i) => (saw.has(i.id) ? { ...i, old: true } : i));
     const at = here && inPicked(here, latest.current.prefs) ? list.findIndex((i) => i.id === here.id) : -1;
     if (at >= 0) list.unshift({ ...list.splice(at, 1)[0], old: undefined, pin: 0 });
     activeId.current = at >= 0 ? here.id : null; goTop.current = list; setActive(0); setFeed(list);
@@ -944,8 +1137,10 @@ export default function VoltFlow() {
     rebuild();
     /* Saved items pick up today's price but remember the one they were saved at. */
     const now = new Map(catalog.items.map((i) => [i.id, i]));
-    setWishlist((list) => list.map((x) => { const n = now.get(x.id); return n ? { ...n, savedPrice: x.savedPrice, savedAt: x.savedAt, note: x.note, photo: x.photo } : x; }));
+    setWishlist((list) => list.map((x) => { const n = now.get(x.id); return n ? { ...n, savedPrice: x.savedPrice, savedAt: x.savedAt, note: x.note, list: x.list, photo: x.photo } : x; }));
   }, [catalog, hydrated, salt]);
+  const lastTaste = useRef(tasteKey);
+  useEffect(() => { if (lastTaste.current === tasteKey) return; lastTaste.current = tasteKey; if (catalog && hydrated) rebuild(); }, [tasteKey]);
   /* Changed limits apply to everything, so a feed that has looped starts over with them. */
   const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode]);
   const catKey = prefs.selectedCategories.join(), lastCats = useRef(catKey);
@@ -957,11 +1152,11 @@ export default function VoltFlow() {
   useEffect(() => {
     if (!catalog || query || goTop.current || visible.length < LOOP_MIN || visible.length - active > 6) return;
     const { seen: s, wishlist: w } = latest.current, round = ++loops.current.made;
-    const all = rank(catalog.items, [], s.tags, w, "loop" + Date.now()).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs));
+    const all = rank(pool, [], s.tags, w, "loop" + Date.now(), latest.current.extra).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs));
     const last = new Set(visible.slice(-Math.min(20, Math.floor(all.length / 2))).map((i) => i.id));
     const next = [...all.filter((i) => !last.has(i.id)), ...all.filter((i) => last.has(i.id))];
     setFeed((f) => [...f, ...next.map((i) => ({ ...i, slot: `${i.id}~${round}`, round }))]);
-  }, [catalog, query, visible, active, dismissed, prefs]);
+  }, [catalog, pool, query, visible, active, dismissed, prefs]);
   const current = visible[active];
   const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
   useEffect(() => {
@@ -1009,19 +1204,22 @@ export default function VoltFlow() {
   /* Android: "Share" in YouTube or a browser can send the link here (see share_target in the manifest). */
   const [shared, setShared] = useState(() => { const q = new URLSearchParams(window.location.search), t = ["title", "text", "url"].map((k) => q.get(k) || "").filter((x, i, a) => x && a.indexOf(x) === i).join("\n").slice(0, 5000); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); return t; });
   useEffect(() => { if (shared && catalog && hydrated) { setSheet({ type: "link", first: shared }); setShared(""); } }, [shared, catalog, hydrated]);
-  const sheetOpen = !!sheet;
+  /* One step in the browser's history per open sheet, so Android's Back closes them one at a time. */
+  const depth = depthOf(sheet), steps = useRef(0), own = useRef(false);
   useEffect(() => {
-    if (!sheetOpen) return;
-    window.history.pushState({ sheet: true }, "");
-    const pop = () => setSheet(null);
+    while (steps.current < depth) { window.history.pushState({ sheet: true }, ""); steps.current++; }
+    if (steps.current > depth) { own.current = true; window.history.go(depth - steps.current); steps.current = depth; }
+  }, [depth]);
+  useEffect(() => {
+    const pop = () => { if (own.current) { own.current = false; return; } if (steps.current > 0) { steps.current--; setSheet((s) => (s && s.back) || null); } };
     window.addEventListener("popstate", pop);
-    return () => { window.removeEventListener("popstate", pop); if (window.history.state && window.history.state.sheet) window.history.back(); };
-  }, [sheetOpen]);
+    return () => window.removeEventListener("popstate", pop);
+  }, []);
 
   /* Keyboard */
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape") { setSheet(null); return; }
+      if (e.key === "Escape") { setSheet((s) => (s && s.back) || null); return; }
       if (latest.current.sheet || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target, tag = t && t.tagName;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
@@ -1036,7 +1234,9 @@ export default function VoltFlow() {
   }, [move, wish]);
   useEffect(() => { if (mainRef.current) mainRef.current.inert = !!sheet; }, [sheet]);
 
-  const close = () => setSheet(null);
+  const close = () => setSheet((s) => (s && s.back) || null), closeAll = () => setSheet(null);
+  const cost = (i) => effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode);
+  const openItem = (item) => push({ type: "preview", item });
   const stale = catalog && daysOld(catalog.generatedAt) > STALE_DAYS;
   /* Only nearby slots exist on the page; empty space stands in for the rest, so a long feed scrolls as fast as a short one. */
   const from = Math.max(0, Math.floor(active / 10) * 10 - 10), to = Math.min(visible.length, from + 40);
@@ -1047,10 +1247,12 @@ export default function VoltFlow() {
         <h1><Icon as={Zap} size={20} /><span>VOLTFLOW</span></h1>
         <button type="button" className="vf-pill" onClick={() => setSheet({ type: "budget" })} aria-label="Budget control"><Icon as={Sliders} size={17} /><span><b>{prefs.maxPrice === null ? "Any price" : `Max ${cap(prefs.maxPrice)}`}</b><small>{prefs.includeEuFees ? "landed in Italy" : "base price only"}</small></span></button>
         <button type="button" className="vf-icon wide" aria-label={`Categories: ${catText}`} onClick={() => setSheet({ type: "filter" })}><Icon as={Filter} /><span>{catText}</span>{prefs.selectedCategories.length > 0 && <em>{prefs.selectedCategories.length}</em>}</button>
+        <button type="button" className="vf-icon wide vf-explore" aria-label="Explore: gifts, compare, lists and more" onClick={() => setSheet({ type: "explore" })}><Icon as={Compass} /><span>Explore</span></button>
         <button type="button" className="vf-icon" aria-label={`Wishlist, ${wishlist.length} saved`} onClick={() => setSheet({ type: "wishlist" })}><Icon as={Heart} />{wishlist.length > 0 && <em>{wishlist.length}</em>}</button>
         <button type="button" className="vf-icon" aria-label="Settings" onClick={() => setSheet({ type: "settings" })}><Icon as={Settings} /></button>
       </div>
-      <div className={"vf-strip" + (active > 0 && !query && !stale && !install ? " quiet" : "")} ref={(el) => { if (el) el.inert = active > 0 && !query && !stale && !install; }}>
+      {compared.length > 0 && <div className="vf-tray"><Btn icon={Scale} className="main" onClick={() => setSheet({ type: "compare" })}>{compared.length === 1 ? "Compare: pick 1 more" : `Compare ${compared.length}`}</Btn><button type="button" className="vf-icon" aria-label="Clear the comparison" onClick={() => setExtra({ compare: [] })}><Icon as={X} size={17} /></button></div>}
+      <div className={"vf-strip" + (compared.length ? " low" : "") + (active > 0 && !query && !stale && !install ? " quiet" : "")} ref={(el) => { if (el) el.inert = active > 0 && !query && !stale && !install; }}>
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
         {!install && !query && <Btn icon={Link2} aria-label="Find a gadget from a video or link" onClick={() => setSheet({ type: "link", first: "" })}>From link</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
@@ -1060,7 +1262,7 @@ export default function VoltFlow() {
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
         <div className="vf-inner" data-slots={visible.length} style={{ paddingTop: from * cardH }}>
           {visible.slice(from, to).map((item, n) => [item, from + n]).map(([item, i]) => Math.abs(i - active) <= 2
-            ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} live={i === active} />
+            ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} comparing={extra.compare.includes(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} live={i === active} />
             : <div key={slotOf(item)} className="vf-card" aria-hidden="true" />)}
           <section className="vf-card vf-end" style={{ marginTop: (visible.length - to) * cardH }}>
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
@@ -1077,13 +1279,20 @@ export default function VoltFlow() {
         </div>
       </div>
     </div>
-    {sheet && sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
-      onSimilar={findSimilar} />}
-    {sheet && sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
-    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
-    {sheet && sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={(item) => setSheet({ type: "preview", item })} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); close(); }} />}
-    {sheet && sheet.type === "wishlist" && <WishSheet list={wishlist} prefs={prefs} onClose={close} onOpen={preview} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} />}
-    {sheet && sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    {stackOf(sheet).map((sheet, n, all) => <div key={n + sheet.type} ref={(el) => { if (el) el.inert = n < all.length - 1; }}>
+    {sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
+      onSimilar={findSimilar} comparing={extra.compare.includes(sheet.item.id)} onCompare={compare} onList={() => push({ type: "list", id: sheet.item.id })} />}
+    {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
+    {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
+    {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); closeAll(); }} />}
+    {sheet.type === "wishlist" && <WishSheet list={wishlist} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref({ selectedCategories: [] }); setQuery(name); closeAll(); }} />}
+    {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
+    {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
+    {sheet.type === "compare" && <CompareSheet list={compared} prefs={prefs} wishlist={wishlist} pool={pool} savedById={savedById} onClose={close} onOpen={openItem} onCompare={compare} onWish={wish} />}
+    {sheet.type === "taste" && <TasteSheet taste={tasteOf(wishlist, seen.tags, CAT_IDS)} extra={extra} setExtra={setExtra} onClose={close} onFeed={closeAll} />}
+    {sheet.type === "list" && savedById.has(sheet.id) && <ListSheet item={savedById.get(sheet.id)} lists={lists} onAddList={addList} onPick={(name) => { setList([sheet.id], name); toast(name ? `Moved to ${name}` : "Taken out of its list"); close(); }} onClose={close} />}
+    {sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    </div>)}
     <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
   </div>;
 }
@@ -1177,14 +1386,27 @@ const CSS = `
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
 .vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
+.vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
+.vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}
+.vf-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.vf-tiles button{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:128px;padding:14px;border:0;border-radius:16px;text-align:left;background:linear-gradient(160deg,hsl(var(--hue) 45% 26%),hsl(var(--hue) 50% 15%))}.vf-tiles svg{box-sizing:content-box;padding:8px;margin-bottom:5px;border-radius:11px;background:hsl(var(--hue) 88% 76%);color:hsl(var(--hue) 60% 10%)}.vf-tiles b{font:700 21px/1.1 var(--title)}.vf-tiles small{font-size:13px;line-height:1.3;color:#dfe6ec}.vf-tiles button:active{transform:scale(.98)}
+.vf-seg{display:flex;flex:none;padding:3px;border-radius:11px;background:#0b0e12;border:1px solid var(--line)}.vf-seg button{min-height:40px;padding:0 11px;border:0;border-radius:8px;background:none;color:#c5ced6;font-weight:600;font-size:13.5px}.vf-seg [aria-pressed=true]{background:var(--grn);color:#04251a}.vf-seg.wide button{flex:1;min-height:44px;font-size:15px}
+.vf-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 -20px;padding:2px 20px;scrollbar-width:none}.vf-tabs button,.vf-pick.words button{display:inline-flex;align-items:center;gap:7px;flex:none;min-height:44px;padding:0 15px;border-radius:22px;border:1px solid #3a454f;background:#1a2128;font:600 14px system-ui,sans-serif;white-space:nowrap}.vf-tabs small,.vf-pick.words small{color:var(--mut);font-size:12.5px}.vf-tabs [aria-pressed=true]{background:#0f3a2c;border-color:var(--grn);color:#a7f3d6}
+.vf-new{display:grid;gap:10px}.vf-find .vf-btn{min-height:40px;margin-right:-8px}
+.vf-acts{display:flex;flex-wrap:wrap;gap:7px;margin:8px -56px 0 0}.vf-acts button{max-width:100%;overflow:hidden;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:20px;border:1px solid #3a454f;background:#1a2128;font-weight:600;font-size:13px}.vf-acts [aria-pressed=true]{background:#0f3a2c;border-color:var(--grn);color:#a7f3d6}.vf-why{color:var(--mut)}
+.vf-adds{list-style:none;display:grid;gap:8px}.vf-adds button{display:grid;grid-template-columns:64px 1fr 24px;gap:12px;align-items:center;width:100%;padding:8px 12px 8px 8px;border-radius:12px;border:1px solid var(--line);background:#1a2128;text-align:left}.vf-adds .vf-thumb{display:block;height:50px;overflow:hidden}.vf-adds b,.vf-adds small{display:block;line-height:1.3}.vf-adds small{color:var(--mut)}.vf-adds button>svg{color:var(--grn)}
+.vf-vs{overflow-x:auto;margin:0 -8px}.vf-vs table{table-layout:fixed}.vf-vs th,.vf-vs td{width:calc(100%/var(--n));padding:5px 8px 12px;border:0;font-family:inherit;font-size:14px;line-height:1.35}.vf-vs thead th{color:var(--ink);font-weight:400}.vf-vs thead b{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;line-height:1.25;margin:8px 0;overflow-wrap:anywhere}.vf-vs .vf-thumb{width:100%;height:104px}.vf-vsb{display:flex;gap:6px}
+.vf-vs .cap th{padding:9px 8px 0;border-top:1px solid var(--line);font-size:12.5px}.vf-vs td small{display:block;color:var(--mut)}.vf-vs td strong{display:block;font:700 17px/1.25 var(--mono);color:var(--grn)}.vf-vs td em{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:10px;background:var(--grn);color:#04251a;font:700 12px/1.3 system-ui}.vf-vs .vf-btn{width:100%;padding:8px 6px;font-size:14px}
+.vf-steer{list-style:none}.vf-steer li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 0;border-top:1px solid var(--line)}.vf-steer li>div:first-child{flex:1 1 130px}.vf-steer b{display:flex;align-items:center;gap:7px}.vf-steer b svg{color:hsl(var(--hue) 85% 70%)}.vf-steer small{color:var(--mut)}.vf-steer i{display:block;height:5px;margin-top:4px;border-radius:3px;background:hsl(var(--hue) 85% 66%)}
+.vf-order{display:grid;gap:12px;padding:14px;border-radius:14px;border:1px solid var(--line);background:#0e1318}.vf-order header{display:flex;justify-content:space-between;gap:12px;padding:0;border:0}.vf-order header b{display:block;font:700 22px/1.1 var(--title)}.vf-order header small{color:var(--mut)}.vf-order header strong{font:700 16px/1.4 var(--mono);color:var(--grn);text-align:right}
+.vf-order ul{list-style:none;display:grid;gap:8px}.vf-order li{display:grid;grid-template-columns:56px 1fr auto;gap:10px;align-items:center;font-size:14px;line-height:1.3}.vf-order .vf-thumb{height:44px}.vf-order li a{padding:10px 0;font:600 14px var(--mono)}.vf-order .vf-field input{width:70px;height:42px;font-size:17px}.vf-tip{display:flex;gap:9px;font-size:14px;color:#b9e9d5}.vf-tip svg{flex:none;margin-top:3px}.vf-tip.warn{color:#fbc566}.vf-tip button{display:inline;padding:6px 0;border:0;background:none;color:var(--grn);font-weight:600;text-decoration:underline;text-align:left}
 .vf-toast{position:absolute;left:0;right:0;bottom:18px;z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}.vf-toast>div{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:11px 16px;border-radius:10px;background:#e8eef3;color:#12171d;font-weight:600;font-size:14px;animation:vf-up .2s}.vf-toast button{border:0;background:none;color:#086b4b;font-weight:800;min-height:28px}
 @keyframes vf-zoom{from{transform:scale(1.07)}}@keyframes vf-rise{from{transform:translateY(18px);opacity:.2}}@keyframes vf-stamp{from{transform:rotate(12deg) scale(2.2);opacity:0}}@keyframes vf-beat{0%{transform:scale(.3);opacity:0}25%{transform:scale(1.15);opacity:1}45%{transform:scale(.95);opacity:1}100%{transform:scale(1.25);opacity:0}}
 @keyframes vf-pop{0%{transform:scale(.6)}60%{transform:scale(1.3)}}@keyframes vf-fade{from{opacity:0}}@keyframes vf-up{from{transform:translateY(40px);opacity:0}}
 @media (min-width:640px){.vf-icon.wide{padding:0 14px}.vf-icon.wide span{display:inline;font-weight:600;font-size:14px}.vf-top{padding:0 20px;gap:10px}}
-@media (max-width:379px){.vf-top h1 span{display:none}}@media (max-width:460px){.vf-pill small{display:none}.vf-pill svg{display:none}.vf-pill{height:44px}}
+@media (max-width:520px){.vf-top h1 span{display:none}}@media (max-width:360px){.vf-top{padding:0 8px;gap:6px}.vf-pill{padding:0 11px}.vf-top h1 svg{display:none}}@media (max-width:460px){.vf-pill small{display:none}.vf-pill svg{display:none}.vf-pill{height:44px}}
 @media (min-width:1040px){.vf-info{padding-right:16px}}
 @media (max-height:760px){.vf-info h2{-webkit-line-clamp:2}}
-@media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:50px;width:52px}.vf-info{padding-top:12px}.vf-col{gap:6px}.vf-root .vf-shop{min-height:40px}}
-@media (max-height:500px){.vf-chips,.vf-hook{display:none}.vf-rail small{display:none}.vf-rail>button{height:40px}}
+@media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:46px;width:52px}.vf-info{padding-top:12px}.vf-col{gap:6px}.vf-root .vf-shop{min-height:40px}}
+@media (max-height:500px){.vf-chips,.vf-hook{display:none}.vf-rail small{display:none}.vf-rail>button{height:40px}.vf-rail{gap:4px}}
 @media (prefers-reduced-motion:reduce){.vf-root *{animation:none!important;transition:none!important}.vf-feed{scroll-behavior:auto}}
 `;
