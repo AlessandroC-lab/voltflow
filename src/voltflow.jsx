@@ -25,7 +25,7 @@ const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const MAX_COMPARE = 3, MAX_LISTS = 30;
 const DEFAULT_PREFS = {
-  maxPrice: 60, includeEuFees: true, vatMode: "full", selectedCategories: [],
+  maxPrice: 60, includeEuFees: true, vatMode: "full", stretch: true, selectedCategories: [],
   externalImgMode: true,
 };
 
@@ -110,7 +110,7 @@ function validatePrefs(p) {
   if (!p || typeof p !== "object") return null;
   const out = { ...DEFAULT_PREFS };
   if (p.maxPrice === null || (Number.isFinite(p.maxPrice) && p.maxPrice > 0)) out.maxPrice = p.maxPrice;
-  for (const k of ["includeEuFees", "externalImgMode"]) if (typeof p[k] === "boolean") out[k] = p[k];
+  for (const k of ["includeEuFees", "externalImgMode", "stretch"]) if (typeof p[k] === "boolean") out[k] = p[k];
   if (p.vatMode === "duty" || p.vatMode === "full") out.vatMode = p.vatMode;
   if (Array.isArray(p.selectedCategories)) out.selectedCategories = p.selectedCategories.filter((c) => CATS[c]);
   return out;
@@ -552,12 +552,13 @@ function Sheet({ title, onClose, children }) {
   </div>;
 }
 
-function Badges({ item }) {
+function Badges({ item, above }) {
   const o = ORIGINS[item.originZone], cat = CATS[item.category];
   return <div className="vf-badges">
     <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
     {earKind(item) && <span className="vf-badge kind">{earKind(item)}</span>}
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
+    {above > 0 && <span className="vf-badge above">Above {cap(above)}</span>}
     {daysOld(item.launched) !== null && daysOld(item.launched) <= NEW_DAYS && <span className="vf-badge fresh" title={`Launched ${ago(item.launched + "T00:00:00Z")}`}>New in shop</span>}
     {item.rated > 0 && <span className="vf-badge warn" title="Trustpilot average of the shop's own store">Shop rated {item.rated}/5</span>}
     {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
@@ -586,7 +587,7 @@ const Card = React.memo(function Card({ item, prefs, saved, comparing, photo, wi
       {beat > 0 && <span key={beat} className="vf-beat" aria-hidden="true"><Icon as={Heart} size={120} fill="currentColor" /></span>}
     </div>
     <div className="vf-info"><div className="vf-col">
-      <Badges item={item} />
+      <Badges item={item} above={!fitsBudget(item, prefs) && prefs.maxPrice} />
       <h2 className={item.name.length > 58 ? "long" : ""}>{item.name}</h2>
       <p className="vf-hook">{item.hook}</p>
       <div className="vf-chips">{chips.map((c, i) => <span key={i}>{clip(c, 34)}</span>)}</div>
@@ -650,6 +651,7 @@ function BudgetSheet({ prefs, setPref, onClose }) {
     <div className="vf-ends"><span>€5</span><span>€250</span></div>
     <div className="vf-pick">{PRESETS.map((p) => <button type="button" key={p} aria-pressed={prefs.maxPrice === p} onClick={() => set(p)}>€{p}</button>)}<button type="button" aria-pressed={prefs.maxPrice === null} onClick={() => set(null)}>Any</button></div>
     <Toggle on={prefs.includeEuFees} onChange={(v) => setPref({ includeEuFees: v })} label="EU / Italy landed cost" hint={`Adds +€${UPLIFT_LOW.toFixed(2)} to +€${UPLIFT_HIGH.toFixed(2)} to non-EU parcels up to €150`} />
+    <Toggle on={prefs.stretch} onChange={(v) => setPref({ stretch: v })} label="Then show pricier ones" hint="Once you've seen everything new in your budget. Always marked." />
     <p className="vf-fine">That is the €3 flat duty, the €2 handling fee and 22% VAT on them. Each card is checked against your limit using the {prefs.vatMode === "duty" ? "lower" : "upper"} figure. It is an estimate, not tax advice, and leaves out shipping and national fees.</p>
   </Sheet>;
 }
@@ -923,8 +925,10 @@ const LOOP_MIN = 2;   // a single item, and searches, end instead of looping
 const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
 const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
 
-/* Feed order: 0 new and in the picked categories, 1 new from other categories, 3 seen on an earlier visit, 4 repeats. */
-const groupOf = (i, p) => (i.slot ? 4 : i.pin !== undefined ? i.pin : inPicked(i, p) ? (i.old ? 3 : 0) : i.old ? -1 : 1);
+/* Feed order: 0 new and within budget, 1 new but above budget (marked, cheapest range first), 3 seen on an earlier visit, 4 repeats.
+   Only the picked categories count: a category never hands over to another one. */
+const groupOf = (i, p) => (i.slot ? 4 : i.pin !== undefined ? i.pin : !inPicked(i, p) ? -1 : fitsBudget(i, p) ? (i.old ? 3 : 0) : p.stretch && !i.old ? 1 : -1);
+const tierOf = (i, p) => { if (i.tier !== undefined) return i.tier; const v = effectiveMaxPrice(i, p.includeEuFees, p.vatMode), n = PRESETS.findIndex((x) => v <= x); return n < 0 ? PRESETS.length : n; };
 
 /* ───────────── App ───────────── */
 export default function VoltFlow() {
@@ -949,7 +953,7 @@ export default function VoltFlow() {
   const baseline = useRef({}), writable = useRef({}), touched = useRef(false), touchedExtra = useRef(false), timers = useRef({}), pending = useRef({});
   const latest = useRef({});
 
-  /* Feed derivation: the budget is enforced here for every card. */
+  /* Feed derivation: budget and categories are applied here to every card. Pricier ones come only after the rest, marked. */
   const dismissed = useMemo(() => new Set(seen.dismissed), [seen.dismissed]);
   const { visible, over, counts, fitCount } = useMemo(() => {
     const groups = [[], [], [], [], []], ov = [], cnt = {}, q = words(query); let own = 0;
@@ -960,11 +964,11 @@ export default function VoltFlow() {
       if (fits && !it.slot) cnt[it.category] = (cnt[it.category] || 0) + 1;
       if (fits && inPicked(it, prefs) && !it.slot) own++;
       const g = q.length ? 0 : groupOf(it, prefs);
-      if (fits) { if (g >= 0 && (inPicked(it, prefs) || !q.length)) groups[g].push(it); } else if (!it.slot && inPicked(it, prefs)) ov.push(effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode));
+      if ((fits || (!q.length && (g === 1 || g === 4))) && g >= 0 && inPicked(it, prefs)) groups[g].push(it);
+      if (!fits && !it.slot && inPicked(it, prefs)) ov.push(effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode));
     }
-    const [fresh, others, , old, again] = groups;
-    /* Nothing picked fits: say so. All of it seen before: show it anyway, since it was asked for. */
-    const vis = !own && !again.length ? [] : fresh.length ? [...fresh, ...others, ...old, ...again] : [...old, ...others, ...again];
+    const [fresh, above, , old, again] = groups, tiers = new Map(above.map((i) => [i, tierOf(i, prefs)]));
+    const vis = [...fresh, ...above.sort((a, b) => tiers.get(a) - tiers.get(b)), ...old, ...again];
     return { visible: vis, over: ov, counts: cnt, fitCount: own };
   }, [feed, dismissed, prefs, query]);
   const savedById = useMemo(() => new Map(wishlist.map((w) => [w.id, w])), [wishlist]);
@@ -1081,7 +1085,7 @@ export default function VoltFlow() {
     const had = latest.current.savedById.get(item.id);
     if (had) { setWishlist((w) => w.filter((x) => x.id !== item.id)); toast("Removed from wishlist", { label: "Undo", run: () => setWishlist((w) => (w.some((x) => x.id === had.id) ? w : [had, ...w])) }); }
     else {
-      setWishlist((w) => [{ ...item, slot: undefined, round: undefined, old: undefined, pin: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", list: "", photo: null }, ...w]);
+      setWishlist((w) => [{ ...item, slot: undefined, round: undefined, old: undefined, pin: undefined, tier: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", list: "", photo: null }, ...w]);
       if (latest.current.lists.length) toast("Saved to your wishlist", { label: "Add to a list", run: () => push({ type: "list", id: item.id }) });
     }
   }, [toast]);
@@ -1160,17 +1164,19 @@ export default function VoltFlow() {
   const lastTaste = useRef(tasteKey);
   useEffect(() => { if (lastTaste.current === tasteKey) return; lastTaste.current = tasteKey; if (catalog && hydrated) rebuild(); }, [tasteKey]);
   /* Changed limits apply to everything, so a feed that has looped starts over with them. */
-  const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode]);
+  const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode, prefs.stretch]);
   const catKey = prefs.selectedCategories.join(), lastCats = useRef(catKey);
   useLayoutEffect(() => {
     const switched = lastCats.current !== catKey; lastCats.current = catKey;
     if (catalog && hydrated && (switched || latest.current.feed.some((i) => i.slot))) rebuild();   // another category starts with what hasn't been seen yet
   }, [limits]);
-  /* Only once everything that fits, in every category, has been shown: go round again in a new order. */
+  /* Only once everything in the picked categories has been shown: go round again in a new order. */
   useEffect(() => {
     if (!catalog || query || goTop.current || visible.length < LOOP_MIN || visible.length - active > 6) return;
     const { seen: s, wishlist: w } = latest.current, round = ++loops.current.made;
-    const all = rank(pool, [], s.tags, w, "loop" + Date.now(), latest.current.extra).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs));
+    const own = rank(pool, [], s.tags, w, "loop" + Date.now(), latest.current.extra).filter((i) => !dismissed.has(i.id) && inPicked(i, prefs) && (prefs.stretch || fitsBudget(i, prefs)));
+    const mine = own.filter((i) => fitsBudget(i, prefs)), all = mine.length >= 10 || !prefs.stretch ? mine : own;   // a handful alone would come round too soon
+    if (all.length < LOOP_MIN) return;
     const last = new Set(visible.slice(-Math.min(20, Math.floor(all.length / 2))).map((i) => i.id));
     const next = [...all.filter((i) => !last.has(i.id)), ...all.filter((i) => last.has(i.id))];
     setFeed((f) => [...f, ...next.map((i) => ({ ...i, slot: `${i.id}~${round}`, round }))]);
@@ -1180,8 +1186,9 @@ export default function VoltFlow() {
   useEffect(() => {
     if (!current || query) return;
     const g = groupOf(current, prefs), pricier = raiseTo && prefs.selectedCategories.length ? { label: `More ${catText} up to ${cap(raiseTo)}`, run: () => { jumpTop(); setPref({ maxPrice: raiseTo }); } } : undefined;
-    if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget${prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`}. Next: other categories.`, pricier); }
-    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. Other categories follow.` : "You've seen everything new that fits. These are from before; the shops are searched again every two hours.", pricier); }
+    const upTo = prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`, what = prefs.selectedCategories.length ? `${catText} gadget` : "gadget";
+    if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`${fitCount ? `You've seen every new ${what}${upTo}` : `No ${what}${upTo}`}. Next: pricier ones, marked.`, { label: "Keep to my budget", run: () => { jumpTop(); setPref({ stretch: false }); } }); }
+    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before; the shops are searched again every two hours.`, prefs.stretch ? undefined : pricier); }
   }, [current, toast]);
   /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
      Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
@@ -1207,7 +1214,7 @@ export default function VoltFlow() {
     if (cur && hits.some((h) => h.id === cur.id)) hits.splice(hits.findIndex((h) => h.id === cur.id), 1);
     const ids = new Set(hits.map((h) => h.id)), looped = cur && cur.slot, tag = Date.now();
     const rest = f.filter((i, n) => !ids.has(i.id) || (looped && n < here)), at = rest.indexOf(cur) + 1;
-    const put = looped ? hits.map((h) => ({ ...h, slot: `${h.id}~s${tag}` })) : hits.map((h) => ({ ...h, pin: cur ? groupOf(cur, p) : 0 }));
+    const put = looped ? hits.map((h) => ({ ...h, slot: `${h.id}~s${tag}` })) : hits.map((h) => ({ ...h, pin: cur ? groupOf(cur, p) : 0, ...(cur ? { tier: tierOf(cur, p) } : {}) }));
     setQueryRaw(""); setFeed([...rest.slice(0, at), ...put, ...rest.slice(at)]);
     toast(`${hits.length} similar ${hits.length === 1 ? "gadget is" : "gadgets are"} next in the feed`);
   };
@@ -1275,7 +1282,7 @@ export default function VoltFlow() {
         {!install && !query && <Btn icon={Link2} aria-label="Find a gadget from a video or link" onClick={() => setSheet({ type: "link", first: "" })}>From link</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
         {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
-        {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget hidden<b>Raise to {cap(raiseTo)}</b></button>}
+        {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget {prefs.stretch && !query ? "come last" : "hidden"}<b>Raise to {cap(raiseTo)}</b></button>}
       </div>
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
         <div className="vf-inner" data-slots={visible.length} style={{ paddingTop: from * cardH }}>
@@ -1344,6 +1351,7 @@ const CSS = `
 .vf-badges{display:flex;flex-wrap:wrap;gap:6px}
 .vf-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;font-weight:700;padding:6px 10px;border-radius:20px;border:1px solid transparent}.vf-badge.cat{background:hsl(var(--hue,158) 92% 76%);color:hsl(var(--hue,158) 60% 10%)}
 .vf-badge.ok{background:#ffffff1c;color:#fff}
+.vf-badge.above{background:#fb923c;color:#2a1200}
 .vf-badge.fresh{background:#fde047;color:#231c00}
 .vf-badge.kind{border:1px solid rgba(255,255,255,.45)}
 .vf-badge.warn{border-color:#fbbf24a0;color:#fcd34d}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
