@@ -1,5 +1,6 @@
 // Builds public/catalog.json from shops' public product feeds. No AI, no keys, no packages: Node 20+ only.
 // Shop text is treated as data: tags are stripped here and the app renders it as plain text.
+import { tidy } from "./tidy.mjs";
 import fs from "node:fs";
 
 const OUT = new URL("../public/catalog.json", import.meta.url);
@@ -262,7 +263,7 @@ function sameKeys(i) {
 const shown = new Set(old.items.map((i) => i.id));
 const better = (a) => (a.originZone === "non_eu" ? 1000 : 0) + a.priceEur * (shown.has(a.id) ? 0.85 : 1);
 const taken = new Set(), items = [], merged = [], owner = new Map(), variants = new Set();
-for (const i of parts.flat().sort((a, b) => better(a) - better(b))) {
+for (const i of parts.flat().map(tidy).filter(Boolean).sort((a, b) => better(a) - better(b))) {
   const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
   if (!hit) k.forEach((x) => { taken.add(x); owner.set(x, i); });
 }
