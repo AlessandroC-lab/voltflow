@@ -215,6 +215,7 @@ const parts = await Promise.all(SHOPS.map(async (s) => {
   }
 }));
 if (Object.values(shops).every((s) => s.error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
+const VARIANT = /\b(black|white|cool white|warm white|red|blue|green|yellow|pink|purple|gr[ea]y|silver|gold|orange|clear|transparent|cherry|titanium|beige|brown|nero|nera|bianc[oa]( (caldo|freddo))?|ross[oa]|blu|verde|giall[oa]|rosa|viola|arancione|grigi[oa]|iso(-\w+)?|ansi|layout|german|french|spanish|italian|nordic|swiss|uk|limited|special|edition|versione?|led|leds|only)\b/g;
 /* One product sold by several shops appears once: the EU shop's listing if there is one, otherwise the cheapest. */
 const GENERIC = /^(\d+(\.\d+)?mm|\d+(dd|ba|est|bc)\S*|in-?ears?|iems?|earphones?|headphones?|earbuds?|headsets?|hi-?fi|hi-?res|dynamic|planar|driver|drivers|dual|triple|three|two|single|balanced|portable|usb|dac\S*|amp|desktop|bluetooth|wireless|flagship|universal|wired|open-?back|closed?-?back|over-?ear|hybrid|audio|with|fully|decoder|high|hybrids?|magnetic|electrostatic|monitor|music|\W+)$/i;
 function sameKeys(i) {
@@ -225,14 +226,23 @@ function sameKeys(i) {
     const cut = words.findIndex((w, n) => n > 0 && GENERIC.test(w)), core = cut < 0 ? words : words.slice(0, cut);
     if (core.length > 1) keys.push("a:" + core.join("").replace(/[^a-z0-9]/g, ""));
   }
+  /* Colours, sizes, revisions and keyboard layouts of one product count as one product. */
+  if (i.category === "audio") return keys; // there, "Red" or "Pro" is another model
+  const everyday = i.category === "cool_tech";
+  const core = i.name.toLowerCase().replace(/\([^)]*\)?/g, " ").replace(/[\d.,]+ ?(:|\/) ?[\d.,]+/g, " ").replace(/[-+±]?\d[\d.,]*\s?(x\s?\d[\d.,]*\s?)*(mah|ma|a|v|w|kg(\.cm)?|g|cm|mm|m|gb|mb|tb|kpa|psi|rpm|ohm|k|lm|°c)\b/g, (x) => (everyday && !/(mah|w|gb|tb|lm)$/.test(x) ? x : " "))
+    .replace(/\bv\d+(\.\d+)+\b|\brev ?\d+\b|\b\d+-pack\b/g, " ").replace(VARIANT, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  if (core.split(" ").length > 1 && core.length > 8) keys.push("v:" + i.category + i.brand.toLowerCase() + core);
   return keys;
 }
-const better = (a) => (a.originZone === "non_eu" ? 1000 : 0) + a.priceEur;
-const taken = new Set(), items = [], merged = [];
+/* The listing shown yesterday is kept unless another is clearly better, or a product already seen would come back under another shop. */
+const shown = new Set(old.items.map((i) => i.id));
+const better = (a) => (a.originZone === "non_eu" ? 1000 : 0) + a.priceEur * (shown.has(a.id) ? 0.85 : 1);
+const taken = new Set(), items = [], merged = [], owner = new Map(), variants = new Set();
 for (const i of parts.flat().sort((a, b) => better(a) - better(b))) {
-  const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) merged.push(`${i.merchant}: ${i.name} [${hit}]`); else items.push(i);
-  if (!hit) k.forEach((x) => taken.add(x));
+  const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
+  if (!hit) k.forEach((x) => { taken.add(x); owner.set(x, i); });
 }
+for (const i of variants) if (!/cheapest version/.test(i.caveat)) i.caveat = clip(`Also sold in other versions. ${i.caveat}`, 190);
 console.log("Merged", merged.length, "duplicates"); if (process.env.SHOW_MERGED) console.log(merged.filter((_, n) => n % 9 === 0).join("\n"));
 fs.writeFileSync(OUT, `{"version":1,"generatedAt":${JSON.stringify(now)},"ratesDate":${JSON.stringify(ratesDate)},"rates":${JSON.stringify(rates)},"shops":${JSON.stringify(shops)},"items":[\n${items.map((i) => JSON.stringify(i)).join(",\n")}\n]}\n`);
 console.log("Wrote", items.length, "items");

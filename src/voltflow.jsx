@@ -778,8 +778,9 @@ export default function VoltFlow() {
   useEffect(() => { if (storage === "error") toast("Saving failed. Export your wishlist to keep a copy."); }, [storage, toast]);
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === "hidden") Object.values(KEYS).forEach(flush); };
-    document.addEventListener("visibilitychange", onHide);
-    return () => { document.removeEventListener("visibilitychange", onHide); Object.values(timers.current).forEach(clearTimeout); };
+    const onLeave = () => Object.values(KEYS).forEach(flush);
+    document.addEventListener("visibilitychange", onHide); window.addEventListener("pagehide", onLeave);
+    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("pagehide", onLeave); Object.values(timers.current).forEach(clearTimeout); };
   }, [flush]);
 
   /* Scrolling */
@@ -904,11 +905,15 @@ export default function VoltFlow() {
     if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget that fits. Next: new finds from other categories.`); }
     else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. New finds follow them.` : "You've seen everything new that fits. These are from before; new ones arrive daily."); }
   }, [current, toast]);
-  useEffect(() => {
-    if (!current) return;
-    const t = setTimeout(() => setSeen((s) => (s.keys.includes(current.id) ? s : { ...s, keys: [...s.keys, current.id].slice(-MAX_SEEN) })), 600);
-    return () => clearTimeout(t);
-  }, [current && current.id]);
+  /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick. */
+  const passed = useRef({ feed: null, at: 0 });
+  useLayoutEffect(() => {
+    if (!current || goTop.current) return;
+    const p = passed.current, from = p.feed === feed && active > p.at && active - p.at < 40 ? p.at + 1 : active;
+    passed.current = { feed, at: active };
+    const ids = visible.slice(from, active + 1).map((i) => i.id);
+    setSeen((s) => { const had = new Set(s.keys), add = ids.filter((x) => !had.has(x)); return add.length ? { ...s, keys: [...s.keys, ...add].slice(-MAX_SEEN) } : s; });
+  }, [current && current.id, feed]);
   const jumpTop = () => { activeId.current = null; latest.current.active = 0; if (scroller.current) scroller.current.scrollTo({ top: 0, behavior: "auto" }); };
   const setQuery = (q) => { jumpTop(); setQueryRaw(q); };
   const shuffle = () => { jumpTop(); setSalt(String(Date.now())); setSheet(null); };
