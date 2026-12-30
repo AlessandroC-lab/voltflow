@@ -10,7 +10,8 @@ import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "
 /* ───────────── Editable constants ───────────── */
 const MAX_SEEN = 8000;
 const CATALOG_URL = "./catalog.json";
-const CATALOG_RECHECK_MS = 3 * 3600e3;
+const CATALOG_RECHECK_MS = 3600e3;
+const NEW_DAYS = 14;
 const STALE_DAYS = 3;
 const DUTY_EUR = 3;               // flat duty per tariff category, from 1 July 2026
 const HANDLING_EUR = 2;           // EU handling fee, from 1 November 2026
@@ -89,7 +90,7 @@ function validateGadget(raw) {
     priceEur: price, priceNote: str(raw.priceNote, 100, "Check VAT and shipping at the shop"),
     originZone: origin, ...(raw.rated > 0 && raw.rated <= 5 ? { rated: +raw.rated } : {}), merchant: str(raw.merchant, 40, host), url: url.href,
     imageUrl: hostOf(raw.imageUrl) === "cdn.shopify.com" ? raw.imageUrl : null,
-    fetchedAt: str(raw.fetchedAt, 30), hook: str(raw.hook, 110),
+    fetchedAt: str(raw.fetchedAt, 30), ...(daysOld(raw.launched) <= NEW_DAYS && daysOld(raw.launched) !== null ? { launched: str(raw.launched, 10) } : {}), hook: str(raw.hook, 110),
     specs: { chipOrDriver: str(s.chipOrDriver, 60, "—"), connectivity: str(s.connectivity, 60, "—"), ioOrFeature: str(s.ioOrFeature, 60, "—"), power: str(s.power, 60, "—") },
     pros: (Array.isArray(raw.pros) ? raw.pros : []).map((p) => str(p, 120)).filter(Boolean).slice(0, 3),
     caveat: str(raw.caveat, 200, "No downside was reported; read the shop page."),
@@ -133,9 +134,10 @@ async function fetchCatalog() {
   return { items, saved: res.headers.get("x-voltflow-saved") === "1", generatedAt: c.generatedAt, ratesDate: c.ratesDate, shops };
 }
 const daysOld = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 864e5)) : null; };
-const ago = (iso) => { const d = daysOld(iso); return d === null ? "earlier" : d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+const hoursAgo = (iso) => { const h = Math.floor((Date.now() - Date.parse(iso)) / 36e5); return h < 1 ? "just now" : `${h} h ago`; };
+const ago = (iso) => { const d = daysOld(iso); return d === null ? "earlier" : d === 0 ? hoursAgo(iso) : d === 1 ? "yesterday" : `${d} days ago`; };
 
-/* Unseen first, then a daily shuffle nudged by what was saved and skipped. Categories take turns. */
+/* Unseen first, with the shops' latest launches at the front, then a daily shuffle nudged by what was saved and skipped. Categories take turns. */
 /* Spreads each shop's items out, so a shop with a huge catalog doesn't fill the start of the feed. */
 function mixShops(list) {
   const total = {}, nth = {};
@@ -146,7 +148,7 @@ function rank(items, seenIds, tags, wishlist, salt, taste = DEFAULT_EXTRA) {
   const saw = new Set(seenIds), liked = {}, disliked = {}, more = new Set(taste.more);
   wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
   tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
-  const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) + (more.has(i.brand) ? 0.5 : 0) - (saw.has(i.id) ? 10 : 0); };
+  const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) + (more.has(i.brand) ? 0.5 : 0) + (i.launched ? 1 : 0) - (saw.has(i.id) ? 10 : 0); };
   const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops).map((g, n) => (CAT_IDS[n] === "audio" ? earTurns(g) : g))
     .flatMap((g, n) => (CAT_IDS[n] === "cool_tech" && !(taste.cats.cool_tech < 0) ? turns(g, 1).flatMap((x) => turns(x, taste.cats.cool_tech)) : turns(g, taste.cats[CAT_IDS[n]] || 0, n)));   // everyday tech gets two turns per round
   const out = [], n = Math.max(0, ...groups.map((g) => g.length));
@@ -555,6 +557,7 @@ function Badges({ item }) {
     <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
     {earKind(item) && <span className="vf-badge kind">{earKind(item)}</span>}
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
+    {daysOld(item.launched) !== null && daysOld(item.launched) <= NEW_DAYS && <span className="vf-badge fresh" title={`Launched ${ago(item.launched + "T00:00:00Z")}`}>New in shop</span>}
     {item.rated > 0 && <span className="vf-badge warn" title="Trustpilot average of the shop's own store">Shop rated {item.rated}/5</span>}
     {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
     {(item.old || item.round) && <span className="vf-badge dim">Seen before</span>}
@@ -1163,9 +1166,9 @@ export default function VoltFlow() {
   const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
   useEffect(() => {
     if (!current || query) return;
-    const g = groupOf(current, prefs);
-    if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget that fits. Next: new finds from other categories.`); }
-    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. New finds follow them.` : "You've seen everything new that fits. These are from before; new ones arrive daily."); }
+    const g = groupOf(current, prefs), pricier = raiseTo && prefs.selectedCategories.length ? { label: `More ${catText} up to ${cap(raiseTo)}`, run: () => { jumpTop(); setPref({ maxPrice: raiseTo }); } } : undefined;
+    if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget${prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`}. Next: other categories.`, pricier); }
+    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. Other categories follow.` : "You've seen everything new that fits. These are from before; the shops are searched again every two hours.", pricier); }
   }, [current, toast]);
   /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
      Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
@@ -1270,7 +1273,7 @@ export default function VoltFlow() {
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
               : <div><Icon as={visible.length ? Check : Info} size={34} />
               <h2>{visible.length ? "You've seen everything that fits" : "Nothing fits these settings"}</h2>
-              <p>{over.length ? `${over.length} more ${over.length === 1 ? "costs" : "cost"} above your limit.` : visible.length ? "New gadgets arrive with the daily update." : "Try another search or more categories."}</p>
+              <p>{over.length ? `${over.length} more ${over.length === 1 ? "costs" : "cost"} above your limit.` : visible.length ? "The shops are searched for new gadgets every two hours." : "Try another search or more categories."}</p>
               <div className="vf-row">
                 {over.length > 0 && <Btn className="main" onClick={() => setPref({ maxPrice: raiseTo })}>Raise budget to {cap(raiseTo)}</Btn>}
                 {visible.length > 0 && <Btn icon={Shuffle} onClick={shuffle}>Shuffle and restart</Btn>}
@@ -1328,6 +1331,7 @@ const CSS = `
 .vf-badges{display:flex;flex-wrap:wrap;gap:6px}
 .vf-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;font-weight:700;padding:6px 10px;border-radius:20px;border:1px solid transparent}.vf-badge.cat{background:hsl(var(--hue,158) 92% 76%);color:hsl(var(--hue,158) 60% 10%)}
 .vf-badge.ok{background:#ffffff1c;color:#fff}
+.vf-badge.fresh{background:#fde047;color:#231c00}
 .vf-badge.kind{border:1px solid rgba(255,255,255,.45)}
 .vf-badge.warn{border-color:#fbbf24a0;color:#fcd34d}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
 .vf-info h2{font-family:var(--title);font-size:clamp(25px,3.2vh + 7px,38px);line-height:1.02;letter-spacing:.002em;text-wrap:balance;font-weight:700;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;flex:none}

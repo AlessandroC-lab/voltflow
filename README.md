@@ -4,7 +4,7 @@ A swipeable feed of maker gadgets with prices landed in Italy. It is an installa
 
 ## How it works
 
-1. Once a day, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-eight shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
+1. Every two hours, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-eight shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
 2. GitHub Pages serves the `public` folder.
 3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar", and matching a video or link to gadgets. It keeps working offline with the last catalog.
 
@@ -42,7 +42,7 @@ The page's security policy allows only its own files, product photos from `cdn.s
 - `www.youtube.com`, asked for a video's title when you look up a YouTube link.
 - `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, only when you tap **Read the description too** or **Read the whole page**. It receives the link.
 
-Photos can be turned off in Settings. The daily job runs with no secrets and installs no packages.
+Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
 
 ## Change it
 

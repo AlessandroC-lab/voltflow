@@ -1,7 +1,7 @@
 name: Update catalog and publish
 on:
   schedule:
-    - cron: "23 3 * * *" # every day, 03:23 UTC
+    - cron: "23 */2 * * *" # every two hours
   workflow_dispatch:
   push:
     branches: [main]
@@ -25,8 +25,8 @@ jobs:
         run: |
           git add public/catalog.json
           git diff --cached --quiet && exit 0
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Daily catalog update"
-          git push
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Catalog update"
+          git push || { git pull --rebase && git push; }
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: public }
 

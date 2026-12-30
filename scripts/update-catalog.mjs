@@ -42,7 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
   for (let i = 0; ; i++) {
     try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "voltflow-catalog/1.0 (daily personal catalog)" } });
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "voltflow-catalog/1.0 (personal catalog)" } });
       if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { wait: r.status === 429 && Math.min(60, +r.headers.get("retry-after") || 30) * 1000 });
       return r;
     } catch (e) { if (i >= 3) throw e; await sleep(e.wait || 4000 * (i + 1)); }
@@ -187,8 +187,14 @@ function convert(p, shop, fx) {
     id: shop.host.replace(/^www\.|^shop\./, "").split(".")[0] + "-" + p.id, name: clip(title, 100), brand: shop.brand || brandOf(title, clean(p.vendor).replace(/®|™/g, "").trim(), shop), mpn: v.sku ? clip(String(v.sku), 40) : null,
     category, priceEur: price, priceNote: cur === "EUR" ? "Shop price; shipping extra" : `Converted from ${v.price} ${cur} at the ECB rate; shipping extra`,
     originZone: shop.origin, merchant: shop.name, ...(shop.rated ? { rated: shop.rated } : {}), url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: about || hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
-    specs: sp, pros, caveat: clip(cav.slice(0, 3).join(" "), 190), svgVariant: variantFor(category, title),
+    specs: sp, pros, ...launched(p), caveat: clip(cav.slice(0, 3).join(" "), 190), svgVariant: variantFor(category, title),
   };
+}
+
+/* When the shop launched it, if that is recent. Both dates must be: shops sometimes publish old products again. */
+function launched(p) {
+  const at = Date.parse(p.published_at), made = Date.parse(p.created_at || p.published_at), age = (t) => (Date.now() - t) / 864e5;
+  return age(at) >= 0 && age(at) <= 21 && age(made) <= 120 ? { launched: new Date(at).toISOString().slice(0, 10) } : {};
 }
 
 async function readShop(shop, rates) {
