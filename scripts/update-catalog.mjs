@@ -3,6 +3,7 @@
 import fs from "node:fs";
 
 const OUT = new URL("../public/catalog.json", import.meta.url);
+// "rated": the store's Trustpilot average (December 2026), noted only when it is below 3.5. The app shows it on the card.
 const SHOPS = [
   { host: "melopero.com", name: "Melopero", origin: "eu_stock" },
   { host: "www.elektor.com", name: "Elektor", origin: "eu_stock" },
@@ -16,15 +17,19 @@ const SHOPS = [
   { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
   { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
   { host: "eu-store.govee.com", name: "Govee", origin: "eu_store", brand: "Govee", everyday: true },
-  { host: "eu.baseus.com", name: "Baseus", origin: "eu_store", brand: "Baseus", everyday: true },
+  { host: "eu.baseus.com", name: "Baseus", rated: 3.1, origin: "eu_store", brand: "Baseus", everyday: true },
   { host: "www.ulanzi.com", name: "Ulanzi", origin: "eu_store", brand: "Ulanzi", everyday: true, skip: /quick.?release|\bcage\b|\bplate\b|mount|strap|soft ?box|clamp|magic arm|ball ?head|backpack|\bbag\b|protection|^tools$|\b(f22|f38|falcam)\b|neck|expansion|fan\b|compatible with|\bfor (sony|canon|dji|gopro|insta360|action|pocket)|pocket 3|trigger|handle(?!d)|bowens|suction|tray|fluid head|\bcase\b|\brig\b/i, noEar: true, code: / (?:[A-Z]\d{3}\w{0,4}|\d{4})$/ },
   { host: "thepihut.com", name: "The Pi Hut", origin: "non_eu", min: 7, skip: /\bheaders?\b|sled\b|protection board|wroom|\bmodule \(|^programming\b|riser|adapters?\b|raw panel|getting started|guide\b|notepad|\bpen\b|pliers|zipper|protective|rack|sticker|tweezers|paint|filament|\bLEGO\b|minifig|screen protector|keyring|gift|\bsim\b|voucher/i },
   { host: "epomaker.com", name: "Epomaker", origin: "non_eu", brand: "Epomaker", everyday: true, noEar: true, skip: /key ?caps?|switch(es)? (set|benefit|sample)|\bswitch(es)?$|^accessories$|mystery|wrist rest|desk ?mat|coiled|section|puller/i },
   { host: "store.arduino.cc", name: "Arduino Store", origin: "eu_stock", skip: /elab|volume|hoodie|merch|\bcable\b|living|model kit|connector bundle|pack of|box of|solar cell|sleeve|cicerone|sticker/i },
   { host: "www.sunfounder.com", name: "SunFounder", origin: "non_eu", min: 6, skip: /worry|fan for|power supply|\d+ ?pcs|\d+ (values|pairs|kinds)|pack\)|terminal|solder wire|battery|tubing|breadboard(?!.*kit)|jumper|assortment|thermistor|transistor|potentiometer|connector|\bcase\b|switch\b|dalmaris|adapter|card reader/i },
-  { host: "eu.fosiaudio.com", name: "Fosi Audio", origin: "eu_store", brand: "Fosi Audio", everyday: true, skip: /worry|cable|earpads|power supply|power adapter|tubes?\b|plugs?\b|\bknobs?$|knob \(|rack|member|\bfan\b|remote control|tools|accessor|replaceable|adaptor|op-?amp|burson|sparkos|\bfilter\b/i },
-  { host: "www.oneodio.com", name: "OneOdio", origin: "non_eu", brand: "OneOdio", everyday: true, noEar: true, skip: /cable|earpads|^cables$/i },
-  { host: "www.tribit.com", name: "Tribit", origin: "non_eu", brand: "Tribit", everyday: true, skip: /bonus|not sold alone|free_gift/i },
+  { host: "eu.fosiaudio.com", name: "Fosi Audio", rated: 3, origin: "eu_store", brand: "Fosi Audio", everyday: true, skip: /worry|cable|earpads|power supply|power adapter|tubes?\b|plugs?\b|\bknobs?$|knob \(|rack|member|\bfan\b|remote control|tools|accessor|replaceable|adaptor|op-?amp|burson|sparkos|\bfilter\b/i },
+  { host: "www.oneodio.com", name: "OneOdio", rated: 3.3, origin: "non_eu", brand: "OneOdio", everyday: true, noEar: true, skip: /cable|earpads|^cables$/i },
+  { host: "www.tribit.com", name: "Tribit", rated: 3, origin: "non_eu", brand: "Tribit", everyday: true, skip: /bonus|not sold alone|free_gift/i },
+  { host: "eu.ugreen.com", name: "UGREEN", origin: "eu_store", brand: "UGREEN", everyday: true },
+  { host: "www.keychron.com", name: "Keychron", origin: "non_eu", brand: "Keychron", everyday: true, noEar: true, skip: /key ?caps?|\bswitch(es)?\b(?!.*keyboard)|plate|trackball 25|foam|stabilizer|open source|\bpcb\b|gasket|knob\b(?!.*keyboard)|palm rest|wrist rest|desk ?mat|dongle|receiver|feet|\bpad set\b|barebone case|cover\b|pouch|carrying|puller|lube|screw|o-ring|artisan|coiled/i },
+  { host: "divoom.com", name: "Divoom", origin: "non_eu", brand: "Divoom", everyday: true },
+  { host: "shop.8bitdo.com", name: "8BitDo", rated: 2.1, origin: "non_eu", brand: "8BitDo", everyday: true, noEar: true, skip: /test buy|keychain|abxy|mod kit|conductive|clip\b|wrist rest|battery|charging dock|key ?caps?|joystick cap|d-pad|sticks?\b(?!.*(keyboard|controller))|buttons\b|worry|switch(es)? pack|cover/i },
   { host: "www.gloriousgaming.com", name: "Glorious", origin: "non_eu", brand: "Glorious", everyday: true, noEar: true, only: /\b(mouse|keyboard|headset|numpad|gmmk numpad)\b/i, skip: /mouse (pad|mat|bungee|skates|feet|grip)|mouse mat|wrist rest|receiver|cable|switch|keycaps|\b(top|bottom) (case|frames?)\b|plate|knob|badge|pcb|accessor|carrying|foam|toy|barebones?/i },
   { host: "www.nativeunion.com", name: "Native Union", origin: "non_eu", brand: "Native Union", everyday: true, noEar: true, only: /charger|power bank|dock|find it|speaker|hub\b/i, skip: /case|\bset\b|sleeve|cable|gift|bundle/i },
   { host: "mechdiy.com", name: "MechDIY", origin: "non_eu", everyday: true, noEar: true, only: /console|e-?reader|e-?ink|game ?controller|night light|clock|keyboard|charging station/i, skip: /\bcases?\b|\bbag\b|film|protect|grip|handle(?!d)|dock\b|silicone|\bcard\b|\bos\b|lanyard|keycap|button|backplate|faceplate|shell|decanter|storage|stand\b|cockpit|flight|a32x|\bb7\d7|custom|replacement|cable|light kit|joystick cap|sticker/i },
@@ -166,6 +171,7 @@ function convert(p, shop, fx) {
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
   const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
   const cav = [];
+  if (shop.rated) cav.push(`Buyers rate this store ${shop.rated} out of 5 on Trustpilot, mostly over support. A big retailer may be safer.`);
   if (category === "lora_rf" && /lora|433|868|915/i.test(title + body)) cav.push("Choose the 868 MHz version for Europe.");
   if (/battery (is )?not included|no battery|without battery/i.test(body)) cav.push("Battery not included.");
   if (/without headers|headers? not soldered|unsoldered|soldering (is )?required/i.test(body)) cav.push("Some soldering needed.");
@@ -179,7 +185,7 @@ function convert(p, shop, fx) {
   return {
     id: shop.host.replace(/^www\.|^shop\./, "").split(".")[0] + "-" + p.id, name: clip(title, 100), brand: shop.brand || brandOf(title, clean(p.vendor).replace(/®|™/g, "").trim(), shop), mpn: v.sku ? clip(String(v.sku), 40) : null,
     category, priceEur: price, priceNote: cur === "EUR" ? "Shop price; shipping extra" : `Converted from ${v.price} ${cur} at the ECB rate; shipping extra`,
-    originZone: shop.origin, merchant: shop.name, url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: about || hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
+    originZone: shop.origin, merchant: shop.name, ...(shop.rated ? { rated: shop.rated } : {}), url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: about || hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
     specs: sp, pros, caveat: clip(cav.slice(0, 3).join(" "), 190), svgVariant: variantFor(category, title),
   };
 }

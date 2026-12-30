@@ -82,7 +82,7 @@ function validateGadget(raw) {
     id: str(raw.id, 100) || slug(name),
     name, brand: str(raw.brand, 40, "Unbranded"), mpn: str(raw.mpn, 50) || null, category: raw.category,
     priceEur: Math.round(price * 100) / 100, priceNote: str(raw.priceNote, 100, "Check VAT and shipping at the shop"),
-    originZone: origin, merchant: str(raw.merchant, 40, host), url: url.href,
+    originZone: origin, ...(raw.rated > 0 && raw.rated <= 5 ? { rated: +raw.rated } : {}), merchant: str(raw.merchant, 40, host), url: url.href,
     imageUrl: hostOf(raw.imageUrl) === "cdn.shopify.com" ? raw.imageUrl : null,
     fetchedAt: str(raw.fetchedAt, 30), hook: str(raw.hook, 110),
     specs: { chipOrDriver: str(s.chipOrDriver, 60, "—"), connectivity: str(s.connectivity, 60, "—"), ioOrFeature: str(s.ioOrFeature, 60, "—"), power: str(s.power, 60, "—") },
@@ -542,6 +542,7 @@ function Badges({ item }) {
   return <div className="vf-badges">
     <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
+    {item.rated > 0 && <span className="vf-badge warn" title="Trustpilot average of the shop's own store">Shop rated {item.rated}/5</span>}
     {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
     {(item.old || item.round) && <span className="vf-badge dim">Seen before</span>}
   </div>;

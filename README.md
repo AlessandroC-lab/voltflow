@@ -4,7 +4,7 @@ A swipeable feed of maker gadgets with prices landed in Italy. It is an installa
 
 ## How it works
 
-1. Once a day, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-four shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
+1. Once a day, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of twenty-eight shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
 2. GitHub Pages serves the `public` folder.
 3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar", and matching a video or link to gadgets. It keeps working offline with the last catalog.
 
@@ -16,7 +16,7 @@ Tap **From link** and paste a YouTube video or Short, another link, or a video's
 
 ## Shops
 
-A shop is listed only if its own store has a customer rating of about 3.5 out of 5 or better, or it is the official maker of the boards it sells.
+A shop is listed if its own store has a customer rating of about 3.5 out of 5 or better, or if it is the genuine store of an established maker. When a maker's store is rated lower, its cards say so.
 
 ## Put it online
 
