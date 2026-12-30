@@ -23,13 +23,13 @@ const DEFAULT_PREFS = {
 };
 
 const CATS = {
-  cool_tech: { label: "Cool Tech", icon: Sparkles, variant: "gadget" },
-  esp32: { label: "ESP32", icon: Cpu, variant: "board_compact" },
-  lora_rf: { label: "LoRa / RF", icon: Radio, variant: "lora_node" },
-  audio: { label: "Earphones", icon: Headphones, variant: "iem_audio" },
-  arduino_pico: { label: "Arduino / Pico", icon: Zap, variant: "board_usb" },
-  displays_hid: { label: "Displays / HID", icon: Monitor, variant: "display_epaper" },
-  tools_robotics: { label: "Tools / Robotics", icon: Wrench, variant: "tool_module" },
+  cool_tech: { label: "Cool Tech", hue: 325, icon: Sparkles, variant: "gadget" },
+  esp32: { label: "ESP32", hue: 158, icon: Cpu, variant: "board_compact" },
+  lora_rf: { label: "LoRa / RF", hue: 268, icon: Radio, variant: "lora_node" },
+  audio: { label: "Earphones", hue: 198, icon: Headphones, variant: "iem_audio" },
+  arduino_pico: { label: "Arduino / Pico", hue: 44, icon: Zap, variant: "board_usb" },
+  displays_hid: { label: "Displays / HID", hue: 226, icon: Monitor, variant: "display_epaper" },
+  tools_robotics: { label: "Tools / Robotics", hue: 18, icon: Wrench, variant: "tool_module" },
 };
 const CAT_IDS = Object.keys(CATS);
 const VARIANTS = ["board_compact", "board_usb", "lora_node", "iem_audio", "display_epaper", "dial_hmi", "tool_module", "speaker", "lamp", "gadget"];
@@ -476,12 +476,37 @@ const Blueprint = React.memo(function Blueprint({ item }) {
 });
 
 /* Shop photos come from the shops' image server. Switched off, offline or broken: the drawing takes over. */
-function Visual({ item, photo, exportMode }) {
+function Visual({ item, photo, exportMode, onTone }) {
   const [step, setStep] = useState(0), [ready, setReady] = useState(false); // 0 cacheable request, 1 plain request, 2 give up
   if (photo) return <img className="vf-photo" src={photo} alt={`Your photo of ${item.name}`} />;
   if (!exportMode || !item.imageUrl || step === 2) return <Blueprint item={item} />;
   return <>{!ready && <Blueprint item={item} />}
-    <img key={step} className={"vf-photo shop" + (ready ? "" : " wait")} src={item.imageUrl} alt={item.name} decoding="async" crossOrigin={step === 0 ? "anonymous" : undefined} referrerPolicy="no-referrer" onLoad={() => setReady(true)} onError={() => setStep((n) => n + 1)} /></>;
+    <img key={step} className={"vf-photo shop" + (ready ? "" : " wait")} src={item.imageUrl} alt={item.name} decoding="async" draggable="false" crossOrigin={step === 0 ? "anonymous" : undefined} referrerPolicy="no-referrer"
+      onLoad={(e) => { if (onTone) onTone(step === 0 ? toneOf(e.currentTarget) : PLAIN); setReady(true); }} onError={() => setStep((n) => n + 1)} /></>;
+}
+
+/* Colours taken from the photo: its edges fill the space around it, its strongest hue tints the card. */
+const PLAIN = { top: "#fff", bottom: "#fff", hue: null };
+const tones = new Map();
+function toneOf(img) {
+  if (tones.has(img.src)) return tones.get(img.src);
+  let tone = { ...PLAIN };
+  try {
+    const n = 24, cv = document.createElement("canvas"); cv.width = cv.height = n;
+    const g = cv.getContext("2d", { willReadFrequently: true }); g.fillStyle = "#fff"; g.fillRect(0, 0, n, n); g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data, px = (x, y) => [0, 1, 2].map((c) => d[(y * n + x) * 4 + c]);
+    const mean = (list) => `rgb(${[0, 1, 2].map((c) => Math.round(list.reduce((t, v) => t + v[c], 0) / list.length)).join(",")})`;
+    const bins = new Array(18).fill(0);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const [R, G, B] = px(x, y), hi = Math.max(R, G, B), lo = Math.min(R, G, B), c = hi - lo; if (c < 40) continue;
+      const q = hi === R ? ((G - B) / c + 6) % 6 : hi === G ? (B - R) / c + 2 : (R - G) / c + 4; bins[Math.floor(q * 3) % 18] += c / 255;
+    }
+    const best = bins.indexOf(Math.max(...bins));
+    tone = { top: mean(range(n).map((x) => px(x, 0))), bottom: mean(range(n).map((x) => px(x, n - 1))), hue: bins[best] > 3 ? best * 20 + 10 : null };
+  } catch { /* unreadable photo: plain white */ }
+  tone.wide = img.naturalWidth / img.naturalHeight > 1.12;
+  tones.set(img.src, tone);
+  return tone;
 }
 
 /* ───────────── Small UI pieces ───────────── */
@@ -508,14 +533,15 @@ function Sheet({ title, onClose, children }) {
   </div>;
 }
 
-function Badges({ item, prefs }) {
-  const o = ORIGINS[item.originZone];
+function Badges({ item }) {
+  const o = ORIGINS[item.originZone], cat = CATS[item.category];
   return <div className="vf-badges">
+    <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
-    <span className={"vf-badge " + (daysOld(item.fetchedAt) > STALE_DAYS ? "live" : "dim")}>Checked {ago(item.fetchedAt)}</span>
-    {prefs.maxPrice !== null && effectiveMaxPrice(item, prefs.includeEuFees, prefs.vatMode) <= prefs.maxPrice && <span className="vf-badge ok ghost">Under {cap(prefs.maxPrice)}</span>}
+    {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
   </div>;
 }
+const saleOf = (item) => { const m = item.pros.join(" ").match(/Listed at (\d+)% off/); return m ? +m[1] : 0; };
 function LandedNote({ item, prefs }) {
   const l = landed(item, prefs.includeEuFees);
   if (l.kind === "fees") return <span className="vf-land">{eur(l.low)}–{eur(l.high)} landed, est.</span>;
@@ -523,17 +549,26 @@ function LandedNote({ item, prefs }) {
   return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : (item.originZone === "eu_store" ? "no import fee expected" : "no extra import fee")}</span>;
 }
 
-const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on, index, total }) {
+const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on, index, total, live }) {
   const chips = [item.specs.chipOrDriver, item.specs.connectivity, item.specs.ioOrFeature].filter((x) => x && x !== "—").slice(0, 3);
-  return <article className="vf-card" aria-posinset={index + 1} aria-setsize={total} aria-label={item.name}>
-    <div className="vf-stage"><div className="vf-glow" /><Visual key={item.id} item={item} photo={photo} exportMode={prefs.externalImgMode} /></div>
+  const [tone, setTone] = useState(null), [beat, setBeat] = useState(0), tap = useRef(0), sale = saleOf(item);
+  const shot = tone && !photo && prefs.externalImgMode, hue = shot && tone.hue !== null ? tone.hue : CATS[item.category].hue;
+  const onTap = (e) => {   // double tap saves, and never removes
+    if (e.timeStamp - tap.current < 320) { tap.current = 0; setBeat((n) => n + 1); if (!saved) on.wish(item); } else tap.current = e.timeStamp;
+  };
+  return <article className={"vf-card" + (live ? " live" : "")} style={{ "--hue": hue }} aria-posinset={index + 1} aria-setsize={total} aria-label={item.name}>
+    <div className={"vf-stage" + (shot ? " shot" : "") + (shot && tone.wide ? " wide" : "")} style={shot ? { background: `linear-gradient(${tone.top},${tone.bottom})` } : undefined} onClick={onTap}>
+      <div className="vf-show"><Visual key={item.id} item={item} photo={photo} exportMode={prefs.externalImgMode} onTone={setTone} /></div>
+      {sale > 0 && <span className="vf-sale" aria-label={`Listed at ${sale}% off`}>−{sale}%</span>}
+      {beat > 0 && <span key={beat} className="vf-beat" aria-hidden="true"><Icon as={Heart} size={120} fill="currentColor" /></span>}
+    </div>
     <div className="vf-info"><div className="vf-col">
-      <Badges item={item} prefs={prefs} />
-      <h2>{item.name}</h2>
+      <Badges item={item} />
+      <h2 className={item.name.length > 58 ? "long" : ""}>{item.name}</h2>
       <p className="vf-hook">{item.hook}</p>
       <div className="vf-chips">{chips.map((c, i) => <span key={i}>{clip(c, 34)}</span>)}</div>
       <div className="vf-price"><strong>{eur(item.priceEur)}</strong><LandedNote item={item} prefs={prefs} /></div>
-      <OutLink className="vf-shop" href={item.url}><Icon as={ExternalLink} size={15} />{item.merchant}<small>{hostOf(item.url)}</small></OutLink>
+      <OutLink className="vf-shop" href={item.url}>View at {item.merchant}<Icon as={ExternalLink} size={17} /></OutLink>
     </div></div>
     <div className="vf-rail">
       <button type="button" className={saved ? "saved" : ""} aria-pressed={saved} aria-label={saved ? "Remove from wishlist" : "Save to wishlist"} onClick={() => on.wish(item)}><Icon as={Heart} size={24} fill={saved ? "currentColor" : "none"} /><small>{wishCount}</small></button>
@@ -550,8 +585,8 @@ function PreviewSheet({ item, saved, prefs, onClose, onWish, onPhoto, onSimilar 
   const low = l.kind === "fees", specs = item.specs;
   const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], [item.category === "cool_tech" ? "Key figures" : item.category === "audio" ? "Driver" : "Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], [item.category === "cool_tech" || item.category === "audio" ? "Features" : "I/O and features", specs.ioOrFeature], ["Power", specs.power]];
   return <Sheet title="Anteprima" onClose={onClose}>
-    <div className="vf-pv"><div className="vf-glow" /><Visual item={item} photo={saved && saved.photo} exportMode={prefs.externalImgMode} /></div>
-    <Badges item={item} prefs={prefs} />
+    <div className="vf-pv" style={{ "--hue": CATS[item.category].hue }}><div className="vf-glow" /><Visual item={item} photo={saved && saved.photo} exportMode={prefs.externalImgMode} /></div>
+    <div style={{ "--hue": CATS[item.category].hue }}><Badges item={item} /></div>
     <h3 className="vf-title">{item.name}</h3><p>{item.hook}</p>
     <div className="vf-row"><OutLink className="vf-btn main" href={item.url}><Icon as={ExternalLink} size={17} />Open at {item.merchant}</OutLink>
       <Btn icon={Heart} onClick={() => onWish(item)}>{saved ? "Saved, remove" : "Save"}</Btn>
@@ -599,7 +634,7 @@ function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose }
   return <Sheet title="Search and categories" onClose={onClose}>
     <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try speaker, earbuds, esp32-c6" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onClose(); }} /></label>
     <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
-      {CAT_IDS.map((c) => <button type="button" key={c} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
+      {CAT_IDS.map((c) => <button type="button" key={c} style={{ "--hue": CATS[c].hue }} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
     <p className="vf-fine">Counts show gadgets within your budget.</p>
     <Btn className="main" onClick={onClose}>Show {found} {found === 1 ? "gadget" : "gadgets"}</Btn>
   </Sheet>;
@@ -924,7 +959,7 @@ export default function VoltFlow() {
         <button type="button" className="vf-icon" aria-label={`Wishlist, ${wishlist.length} saved`} onClick={() => setSheet({ type: "wishlist" })}><Icon as={Heart} />{wishlist.length > 0 && <em>{wishlist.length}</em>}</button>
         <button type="button" className="vf-icon" aria-label="Settings" onClick={() => setSheet({ type: "settings" })}><Icon as={Settings} /></button>
       </div>
-      <div className="vf-strip">
+      <div className={"vf-strip" + (active > 0 && !query && !stale && !install ? " quiet" : "")} ref={(el) => { if (el) el.inert = active > 0 && !query && !stale && !install; }}>
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
         {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
@@ -933,7 +968,7 @@ export default function VoltFlow() {
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
         <div className="vf-inner">
           {visible.map((item, i) => Math.abs(i - active) <= 2
-            ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} />
+            ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} live={i === active} />
             : <div key={slotOf(item)} className="vf-card" aria-hidden="true" />)}
           <section className="vf-card vf-end">
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
@@ -961,7 +996,7 @@ export default function VoltFlow() {
 }
 
 const CSS = `
-.vf-root{--bg:#0b0e12;--panel:#12171d;--line:#2a333c;--ink:#e8eef3;--mut:#9aa7b3;--grn:#34d399;--amb:#f59e0b;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+.vf-root{--bg:#0b0e12;--panel:#12171d;--line:#2a333c;--ink:#e8eef3;--mut:#9aa7b3;--grn:#34d399;--amb:#f59e0b;--title:"Volt Title","Arial Narrow","Roboto Condensed",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
  --h:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));position:fixed;inset:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);overflow:hidden;background:var(--bg);color:var(--ink);color-scheme:dark;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .vf-root *{box-sizing:border-box;min-width:0}
 .vf-root h1,.vf-root h2,.vf-root h3,.vf-root h4,.vf-root p,.vf-root ul{margin:0;padding:0}
@@ -974,40 +1009,45 @@ const CSS = `
 .vf-feed::-webkit-scrollbar{display:none}
 .vf-inner{position:relative}
 .vf-card{position:relative;height:calc(100vh - 64px);height:calc(var(--h) - 64px);scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;display:flex;flex-direction:column;border-bottom:1px solid var(--line);background:var(--bg)}
-.vf-stage{position:relative;height:54%;flex:none;padding:56px 16px 8px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line);
- background:linear-gradient(#ffffff09 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,#ffffff09 1px,transparent 1px) 0 0/28px 28px,#0e1318}
-.vf-glow{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 55%,#34d39930,transparent 58%)}
-.vf-svg,.vf-photo{position:relative;width:100%;height:100%;display:block}.vf-photo{object-fit:contain}.vf-photo.shop{width:auto;max-width:100%;border-radius:12px;background:#fff}.vf-stage .vf-photo.shop{height:auto;max-height:64%;margin:88px auto 12px}.vf-pv .shop,.vf-thumb .shop{margin:0 auto}.vf-photo.wait{position:absolute;opacity:0;pointer-events:none}
+.vf-card{--acc:hsl(var(--hue) 92% 76%);--deep:hsl(var(--hue) 48% 13%);--mid:hsl(var(--hue) 42% 22%)}
+.vf-stage{position:relative;height:56%;flex:none;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;background:radial-gradient(circle at 50% 46%,hsl(var(--hue) 62% 34%),hsl(var(--hue) 55% 13%) 72%)}
+.vf-show{position:absolute;inset:0 0 24px;display:flex;align-items:center;justify-content:center}.vf-stage:not(.shot) .vf-show{padding:52px 16px 10px}
+.vf-card.live .vf-show{animation:vf-zoom .55s cubic-bezier(.2,.9,.25,1)}
+.vf-stage.wide .shop{height:auto;max-height:100%;-webkit-mask:linear-gradient(transparent,#000 9%,#000 91%,transparent);mask:linear-gradient(transparent,#000 9%,#000 91%,transparent)}
+.vf-sale{position:absolute;left:14px;bottom:40px;padding:5px 11px 6px;border-radius:9px;background:#e11d48;color:#fff;font:700 27px/1 var(--title);transform:rotate(-5deg);box-shadow:0 4px 14px #0005}.vf-card.live .vf-sale{animation:vf-stamp .5s .18s cubic-bezier(.3,1.6,.5,1) backwards}
+.vf-beat{position:absolute;inset:0;display:grid;place-items:center;color:#fb3b63;pointer-events:none;opacity:0;animation:vf-beat .85s ease-out;filter:drop-shadow(0 6px 18px #0006)}
+.vf-svg,.vf-photo{position:relative;width:100%;height:100%;display:block}.vf-photo{object-fit:contain}.vf-pv:has(.shop:not(.wait)),.vf-thumb:has(.shop:not(.wait)){background:#fff}.vf-photo.wait{position:absolute;opacity:0;pointer-events:none}
 .vf-stage .vf-svg{max-width:760px}
-.vf-info{flex:1;padding:14px 84px 14px 16px;background:linear-gradient(#151b21,#0d1115);overflow:hidden;display:flex;justify-content:center}
+.vf-info{position:relative;z-index:1;flex:1;margin-top:-24px;border-radius:24px 24px 0 0;padding:18px 82px 16px 18px;background:linear-gradient(170deg,var(--mid),var(--deep) 62%);overflow:hidden;display:flex;justify-content:center}
+.vf-card.live .vf-col>*{animation:vf-rise .42s cubic-bezier(.2,.8,.3,1) backwards}.vf-card.live .vf-col>:nth-child(2){animation-delay:.04s}.vf-card.live .vf-col>:nth-child(3){animation-delay:.08s}.vf-card.live .vf-col>:nth-child(n+4){animation-delay:.12s}
 .vf-col{width:100%;max-width:760px;display:flex;flex-direction:column;gap:8px}
 .vf-badges{display:flex;flex-wrap:wrap;gap:6px}
-.vf-badge{font:600 12px/1 var(--mono);padding:5px 8px;border-radius:4px;border:1px solid transparent}
-.vf-badge.ok{background:#34d399;color:#04251a}.vf-badge.ok.ghost{background:none;color:var(--grn);border-color:#34d39966}
-.vf-badge.warn{background:var(--amb);color:#291a02}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
-.vf-info h2{font-size:clamp(19px,2.6vh + 4px,28px);line-height:1.15;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
-.vf-hook{color:#c5ced6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
-.vf-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:58px;overflow:hidden}
-.vf-chips span{font:12px/1.2 var(--mono);padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#0b0e12;color:#cfd8df}
+.vf-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;font-weight:700;padding:6px 10px;border-radius:20px;border:1px solid transparent}.vf-badge.cat{background:hsl(var(--hue,158) 92% 76%);color:hsl(var(--hue,158) 60% 10%)}
+.vf-badge.ok{background:#ffffff1c;color:#fff}
+.vf-badge.warn{border-color:#fbbf24a0;color:#fcd34d}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
+.vf-info h2{font-family:var(--title);font-size:clamp(25px,3.2vh + 7px,38px);line-height:1.02;letter-spacing:.002em;text-wrap:balance;font-weight:700;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+.vf-info h2.long{font-size:clamp(22px,2.6vh + 5px,31px)}
+.vf-hook{color:hsl(var(--hue) 22% 84%);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+.vf-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:28px;overflow:hidden}
+.vf-chips span{font-size:12.5px;line-height:1.2;font-weight:600;padding:6px 10px;border-radius:8px;background:#ffffff17;color:#fff}
 .vf-price{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:auto}
-.vf-price strong{font:700 28px/1 var(--mono);color:var(--grn);letter-spacing:-.02em}
-.vf-land{color:var(--amb);font:600 13px/1.3 var(--mono)}.vf-sub{color:var(--mut);font-size:13px}
-.vf-shop{display:inline-flex;align-items:center;gap:7px;min-height:32px;align-self:flex-start;max-width:100%;font-weight:600;text-decoration:none}
-.vf-shop:hover{text-decoration:underline}.vf-shop small{color:var(--mut);font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vf-price strong{font:700 clamp(36px,5.4vh,50px)/.9 var(--title);color:var(--acc)}
+.vf-land{color:#fcd34d;font-size:13px;line-height:1.3;font-weight:600}.vf-sub{color:hsl(var(--hue,200) 18% 78%);font-size:13px}
+.vf-root .vf-shop{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:0 20px;border-radius:23px;align-self:flex-start;max-width:100%;font-weight:700;text-decoration:none;background:var(--acc);color:hsl(var(--hue) 60% 9%)}.vf-shop:active{transform:scale(.97)}
 .vf-rail{position:absolute;right:max(10px,calc(50% - 480px));bottom:14px;display:flex;flex-direction:column;gap:6px;align-items:center;z-index:2}
-.vf-rail>button{width:58px;height:58px;border-radius:12px;border:1px solid var(--line);background:#12171dee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
-.vf-rail small{font-size:12px;line-height:1;color:#c0cad3}.vf-rail button:hover:not(:disabled){border-color:#5a6772}
-.vf-rail .saved{color:#fb7185;border-color:#fb718588}.vf-rail .saved svg{animation:vf-pop .35s ease-out}
+.vf-rail>button{width:58px;height:58px;border-radius:29px;border:0;background:#07090ccc;color:#fff;transition:transform .12s;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.vf-rail small{font-size:11.5px;line-height:1;color:#e6ebef}.vf-rail>button:active{transform:scale(.88)}.vf-rail button:hover:not(:disabled){background:#1d242b}
+.vf-rail>button.saved{background:#e11d48;color:#fff}.vf-rail .saved svg{animation:vf-pop .4s ease-out}
 .vf-nav{display:none;flex-direction:column;gap:4px}.vf-nav button{width:58px;height:34px;border-radius:8px;border:1px solid var(--line);background:#12171dee;display:grid;place-items:center}
 @media (hover:hover) and (min-height:640px){.vf-nav{display:flex}}
 .vf-top{position:absolute;inset:0 0 auto;height:64px;z-index:5;display:flex;align-items:center;gap:8px;padding:0 12px;background:#0b0e12;border-bottom:1px solid var(--line)}
-.vf-top h1{display:flex;align-items:center;gap:6px;font:800 17px/1 var(--mono);color:var(--grn);margin-right:auto}.vf-top h1 span{color:var(--ink)}
+.vf-top h1{display:flex;align-items:center;gap:6px;font:700 25px/1 var(--title);color:var(--grn);margin-right:auto}.vf-top h1 span{color:var(--ink)}
 .vf-pill{display:flex;align-items:center;gap:9px;height:46px;padding:0 14px;border-radius:23px;border:1px solid #34d39977;background:#0f2a22;text-align:left}
-.vf-pill b{display:block;font:700 14px/1.15 var(--mono);white-space:nowrap}.vf-pill small{display:block;font-size:12px;line-height:1.2;color:#a9d8c5;white-space:nowrap}
+.vf-pill b{display:block;font:700 19px/1.05 var(--title);white-space:nowrap}.vf-pill small{display:block;font-size:12px;line-height:1.2;color:#a9d8c5;white-space:nowrap}
 .vf-icon{position:relative;flex:none;min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .vf-icon em{position:absolute;top:-5px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--grn);color:#04251a;font:700 12px/19px var(--mono);text-align:center}
 .vf-icon span{display:none}
-.vf-strip{position:absolute;top:72px;left:12px;right:12px;z-index:4;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;pointer-events:none}.vf-strip>*{pointer-events:auto}
+.vf-strip{position:absolute;top:72px;left:12px;right:12px;z-index:4;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;pointer-events:none}.vf-strip>*{pointer-events:auto}.vf-strip{transition:opacity .25s}.vf-strip.quiet{opacity:0}.vf-strip.quiet>*{pointer-events:none}
 .vf-status,.vf-over{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 12px;border-radius:18px;border:1px solid var(--line);background:#12171df2;font-size:13px;line-height:1.25}
 .vf-status.live{border-color:#f59e0b88;color:#fbc566}.vf-status.ok{color:var(--grn)}
 .vf-over b{color:var(--grn)}
@@ -1017,12 +1057,12 @@ const CSS = `
 .vf-btn input[type=file]{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.vf-btn:focus-within{outline:2px solid var(--grn);outline-offset:2px}
 .vf-row{display:flex;flex-wrap:wrap;gap:8px}
 .vf-end{align-items:center;justify-content:center;text-align:center;padding:60px 24px 24px;background:linear-gradient(#ffffff07 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,#ffffff07 1px,transparent 1px) 0 0/28px 28px,#0b0e12}
-.vf-end>div{display:grid;gap:12px;justify-items:center;max-width:460px;color:var(--mut)}.vf-end h2{color:var(--ink);font-size:26px;line-height:1.15}.vf-end svg{color:var(--grn)}.vf-end .vf-btn.main svg{color:inherit}.vf-end .vf-row{justify-content:center;margin-top:6px}
+.vf-end>div{display:grid;gap:12px;justify-items:center;max-width:460px;color:var(--mut)}.vf-end h2{color:var(--ink);font:700 36px/1.05 var(--title)}.vf-end svg{color:var(--grn)}.vf-end .vf-btn.main svg{color:inherit}.vf-end .vf-row{justify-content:center;margin-top:6px}
 .vf-back{position:absolute;inset:0;z-index:20;background:#05070acc;display:flex;align-items:flex-end;justify-content:center;animation:vf-fade .18s}
 .vf-sheet{width:100%;max-width:760px;max-height:90%;display:flex;flex-direction:column;background:var(--panel);border:1px solid #36414b;border-bottom:0;border-radius:18px 18px 0 0;animation:vf-up .26s cubic-bezier(.2,.8,.3,1)}
-.vf-sheet header{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 20px;border-bottom:1px solid var(--line)}.vf-sheet header h2{font-size:19px}
+.vf-sheet header{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 20px;border-bottom:1px solid var(--line)}.vf-sheet header h2{font:700 27px/1.1 var(--title)}
 .vf-body{overflow-y:auto;overscroll-behavior:contain;padding:18px 20px 28px;display:flex;flex-direction:column;gap:14px}.vf-body>*{flex:none}
-.vf-body h4{font-size:15px;margin-top:8px}.vf-title{font-size:23px;line-height:1.15}
+.vf-body h4{font-size:15px;margin-top:8px}.vf-title{font:700 31px/1.03 var(--title)}
 .vf-pv{position:relative;height:min(260px,34vh);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0e1318;padding:8px}
 .vf-body table{width:100%;border-collapse:collapse;font-size:14px}.vf-body th,.vf-body td{padding:9px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}.vf-body th{font-weight:400;color:var(--mut);width:42%;padding-right:12px}.vf-body td{font-family:var(--mono);overflow-wrap:anywhere}
 .vf-body th small{display:block;font-size:12px;opacity:.9}.vf-body .num td{text-align:right}.vf-body .num th{width:60%}.vf-body .sum th,.vf-body .sum td{color:var(--ink);font-weight:700}
@@ -1037,18 +1077,20 @@ const CSS = `
 .vf-toggle i{flex:none;width:48px;height:28px;border-radius:14px;background:#3a454f;position:relative;transition:background .15s}.vf-toggle i:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}.vf-toggle i.on{background:#12936a}.vf-toggle i.on:after{transform:translateX(20px)}
 .vf-find{display:flex;align-items:center;gap:10px;padding:0 14px;border:1px solid #3a454f;border-radius:10px;background:#0b0e12}.vf-find:focus-within{outline:2px solid var(--grn)}.vf-find input{flex:1;height:50px;border:0;background:none;outline:none!important;font-size:16px}
 .vf-install{display:grid;gap:10px;padding:14px 16px;border-radius:10px;background:#0f2a22}.vf-install .vf-btn{justify-self:start}.vf-wish .vf-down{color:var(--grn);font-size:13px}.vf-wish .vf-up{color:var(--amb);font-size:13px}
-.vf-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.vf-cats button{display:flex;align-items:center;gap:9px;min-height:52px;padding:0 13px;border-radius:10px;border:1px solid #3a454f;background:#1a2128;font-weight:600;text-align:left}.vf-cats small{margin-left:auto;font:12px var(--mono);opacity:.8}
+.vf-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.vf-cats button{display:flex;align-items:center;gap:9px;min-height:52px;padding:0 13px;border-radius:10px;border:1px solid #3a454f;background:#1a2128;font-weight:600;text-align:left}.vf-cats button svg{box-sizing:content-box;padding:7px;border-radius:9px;background:hsl(var(--hue,158) 85% 70%);color:hsl(var(--hue,158) 60% 10%);flex:none}.vf-cats small{margin-left:auto;font:12px var(--mono);opacity:.8}
 .vf-sum{display:flex;flex-wrap:wrap;gap:10px 32px}.vf-sum small{display:block;color:var(--mut);font-size:13px}.vf-sum strong{font:700 23px var(--mono);color:var(--grn)}.vf-sum .amb{color:var(--amb)}
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-toast{position:absolute;left:0;right:0;bottom:18px;z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}.vf-toast>div{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:11px 16px;border-radius:10px;background:#e8eef3;color:#12171d;font-weight:600;font-size:14px;animation:vf-up .2s}.vf-toast button{border:0;background:none;color:#086b4b;font-weight:800;min-height:28px}
+@keyframes vf-zoom{from{transform:scale(1.07)}}@keyframes vf-rise{from{transform:translateY(18px);opacity:.2}}@keyframes vf-stamp{from{transform:rotate(12deg) scale(2.2);opacity:0}}@keyframes vf-beat{0%{transform:scale(.3);opacity:0}25%{transform:scale(1.15);opacity:1}45%{transform:scale(.95);opacity:1}100%{transform:scale(1.25);opacity:0}}
 @keyframes vf-pop{0%{transform:scale(.6)}60%{transform:scale(1.3)}}@keyframes vf-fade{from{opacity:0}}@keyframes vf-up{from{transform:translateY(40px);opacity:0}}
 @media (min-width:640px){.vf-icon.wide{padding:0 14px}.vf-icon.wide span{display:inline;font-weight:600;font-size:14px}.vf-top{padding:0 20px;gap:10px}}
-@media (max-width:460px){.vf-top h1 span{display:none}}
+@media (max-width:379px){.vf-top h1 span{display:none}}@media (max-width:460px){.vf-pill small{display:none}.vf-pill svg{display:none}.vf-pill{height:44px}}
 @media (min-width:1040px){.vf-info{padding-right:16px}}
-@media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:50px;width:52px}.vf-info{padding-top:10px}.vf-col{gap:6px}}
+@media (max-height:760px){.vf-info h2{-webkit-line-clamp:2}}
+@media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:50px;width:52px}.vf-info{padding-top:12px}.vf-col{gap:6px}.vf-root .vf-shop{min-height:40px}}
 @media (max-height:500px){.vf-chips,.vf-hook{display:none}.vf-rail small{display:none}.vf-rail>button{height:40px}}
 @media (prefers-reduced-motion:reduce){.vf-root *{animation:none!important;transition:none!important}.vf-feed{scroll-behavior:auto}}
 `;
