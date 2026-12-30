@@ -644,6 +644,12 @@ function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, o
 }
 const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
+/* The feed can hold one gadget several times once it loops: `slot` tells those copies apart. */
+const slotOf = (i) => i.slot || i.id;
+const LOOP_MIN = 8;   // shorter lists, and searches, end instead of looping
+const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
+const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
+
 /* ───────────── App ───────────── */
 export default function VoltFlow() {
   const [prefs, setPrefs] = useState(DEFAULT_PREFS);
@@ -662,7 +668,7 @@ export default function VoltFlow() {
   const [install, setInstall] = useState(null);
 
   const scroller = useRef(null), mainRef = useRef(null);
-  const activeId = useRef(null), lastLoad = useRef(0);
+  const activeId = useRef(null), lastLoad = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0);
   const baseline = useRef({}), writable = useRef({}), touched = useRef(false), timers = useRef({}), pending = useRef({});
   const latest = useRef({});
 
@@ -671,16 +677,16 @@ export default function VoltFlow() {
   const { visible, over, counts } = useMemo(() => {
     const vis = [], ov = [], cnt = {}, q = words(query);
     for (const it of feed) {
-      if (dismissed.has(it.id)) continue;
+      if (dismissed.has(it.id) || (it.slot && q.length)) continue;
       if (q.length) { const h = haystack(it); if (!q.every((w) => h.includes(w))) continue; }
-      const eff = effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode);
-      const fits = prefs.maxPrice === null || eff <= prefs.maxPrice;
-      if (fits) cnt[it.category] = (cnt[it.category] || 0) + 1;
-      if (prefs.selectedCategories.length && !prefs.selectedCategories.includes(it.category)) continue;
-      if (fits) vis.push(it); else ov.push(eff);
+      const fits = fitsBudget(it, prefs);
+      if (fits && !it.slot) cnt[it.category] = (cnt[it.category] || 0) + 1;
+      if (!inPicked(it, prefs)) continue;
+      if (fits) vis.push(it); else if (!it.slot) ov.push(effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode));
     }
     return { visible: vis, over: ov, counts: cnt };
   }, [feed, dismissed, prefs, query]);
+  const fitCount = useMemo(() => visible.reduce((n, i) => n + (i.slot ? 0 : 1), 0), [visible]);
   const savedById = useMemo(() => new Map(wishlist.map((w) => [w.id, w])), [wishlist]);
   const raiseTo = useMemo(() => { if (!over.length) return null; const m = Math.min(...over); return PRESETS.find((p) => p >= m) || Math.ceil(m); }, [over]);
   latest.current = { prefs, feed, seen, visible, active, wishlist, savedById, sheet, dismissed };
@@ -743,7 +749,7 @@ export default function VoltFlow() {
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const setIndex = useCallback((i) => { const v = latest.current.visible; activeId.current = v[i] ? v[i].id : null; setActive(i); }, []);
+  const setIndex = useCallback((i) => { const v = latest.current.visible; activeId.current = v[i] ? slotOf(v[i]) : null; setActive(i); }, []);
   const onScroll = useCallback(() => {
     const el = scroller.current, h = el.clientHeight - 64;
     if (h <= 0) return;
@@ -751,13 +757,15 @@ export default function VoltFlow() {
     if (i !== latest.current.active) setIndex(i);
   }, [setIndex]);
   /* Keep the current card in place when the list changes around it. */
-  const order = visible.map((v) => v.id).join("|");
+  const order = visible.map(slotOf).join("|");
   useLayoutEffect(() => {
     if (!cardH) return;
-    let i = activeId.current ? visible.findIndex((v) => v.id === activeId.current) : -1;
+    let i = activeId.current ? visible.findIndex((v) => slotOf(v) === activeId.current) : -1;
     if (i < 0) i = Math.min(latest.current.active, visible.length);
-    setIndex(i);
+    const still = i === latest.current.active && placed.current === cardH;
+    placed.current = cardH; setIndex(i);
     const el = scroller.current;
+    if (still && Math.abs(el.scrollTop - i * cardH) < cardH) return;   // cards were only added further down: leave a swipe in progress alone
     if (Math.abs(el.scrollTop - i * cardH) > 1) el.scrollTo({ top: i * cardH, behavior: "auto" });
   }, [order, cardH, setIndex]);
   const move = useCallback((d) => {
@@ -771,12 +779,12 @@ export default function VoltFlow() {
   const wish = useCallback((item) => {
     const had = latest.current.savedById.get(item.id);
     if (had) { setWishlist((w) => w.filter((x) => x.id !== item.id)); toast("Removed from wishlist", { label: "Undo", run: () => setWishlist((w) => (w.some((x) => x.id === had.id) ? w : [had, ...w])) }); }
-    else setWishlist((w) => [{ ...item, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
+    else setWishlist((w) => [{ ...item, slot: undefined, round: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
   }, [toast]);
   const skip = useCallback((item) => {
     const tag = item.category + item.brand;
     setSeen((s) => ({ ...s, dismissed: [...s.dismissed, item.id].slice(-MAX_SEEN), tags: [...s.tags, tag].slice(-60) }));
-    toast("Hidden. You'll see less like it.", { label: "Undo", run: () => { activeId.current = item.id; setSeen((s) => ({ ...s, dismissed: s.dismissed.filter((x) => x !== item.id), tags: s.tags.filter((x, i, a) => i !== a.lastIndexOf(tag)) })); } });
+    toast("Hidden. You'll see less like it.", { label: "Undo", run: () => { activeId.current = slotOf(item); setSeen((s) => ({ ...s, dismissed: s.dismissed.filter((x) => x !== item.id), tags: s.tags.filter((x, i, a) => i !== a.lastIndexOf(tag)) })); } });
   }, [toast]);
   const share = useCallback(async (item) => toast((await copyText(item.url)) ? "Product link copied" : "Copying is blocked here. Open the shop link instead."), [toast]);
   const preview = useCallback((item) => setSheet({ type: "preview", item }), []);
@@ -814,17 +822,38 @@ export default function VoltFlow() {
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("online", online); };
   }, [loadCatalog]);
   const hydrated = storage !== "loading";
+  /* Fresh order without loop copies. The card being read stays on screen, at the top. */
+  const rebuild = () => {
+    const { seen: s, wishlist: w, feed: f } = latest.current, here = f.find((i) => slotOf(i) === activeId.current);
+    const list = rank(catalog.items, s.keys, s.tags, w, salt), at = here ? list.findIndex((i) => i.id === here.id) : -1;
+    if (at > 0) list.unshift(list.splice(at, 1)[0]);
+    if (here) { activeId.current = here.id; setActive(0); }
+    setFeed(list);
+  };
   useEffect(() => {
     if (!catalog || !hydrated) return;
-    const { seen: s, wishlist: w } = latest.current;
-    const list = rank(catalog.items, s.keys, s.tags, w, salt), at = activeId.current ? list.findIndex((i) => i.id === activeId.current) : -1;
-    if (at > 0) list.unshift(list.splice(at, 1)[0]);   // a refresh never moves the card being read
-    setFeed(list);
+    rebuild();
     /* Saved items pick up today's price but remember the one they were saved at. */
     const now = new Map(catalog.items.map((i) => [i.id, i]));
     setWishlist((list) => list.map((x) => { const n = now.get(x.id); return n ? { ...n, savedPrice: x.savedPrice, savedAt: x.savedAt, note: x.note, photo: x.photo } : x; }));
   }, [catalog, hydrated, salt]);
+  /* Changed limits apply to everything, so a feed that has looped starts over with them. */
+  const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode]);
+  useEffect(() => { if (catalog && latest.current.feed.some((i) => i.slot)) rebuild(); }, [limits]);
+  /* Near the end, add everything that fits once more in a new order, so the feed keeps going. */
+  useEffect(() => {
+    if (!catalog || query || fitCount < LOOP_MIN || visible.length - active > 6) return;
+    const { seen: s, wishlist: w } = latest.current, round = ++loops.current.made;
+    const last = new Set(visible.slice(-Math.min(20, Math.floor(fitCount / 2))).map((i) => i.id));
+    const all = rank(catalog.items, s.keys, s.tags, w, "loop" + Date.now()).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs) && inPicked(i, prefs));
+    const next = [...all.filter((i) => !last.has(i.id)), ...all.filter((i) => last.has(i.id))];
+    setFeed((f) => [...f, ...next.map((i) => ({ ...i, slot: `${i.id}~${round}`, round }))]);
+  }, [catalog, query, fitCount, visible, active, dismissed, prefs]);
   const current = visible[active];
+  useEffect(() => {
+    if (!current || !current.round || current.round <= loops.current.told) return;
+    loops.current.told = current.round; toast("That was everything that fits. Reshuffled, so keep scrolling.");
+  }, [current, toast]);
   useEffect(() => {
     if (!current) return;
     const t = setTimeout(() => setSeen((s) => (s.keys.includes(current.id) ? s : { ...s, keys: [...s.keys, current.id].slice(-MAX_SEEN) })), 1500);
@@ -836,14 +865,15 @@ export default function VoltFlow() {
   const findSimilar = (item) => {
     setSheet(null);
     const { prefs: p, feed: f } = latest.current;
-    const pool = f.filter((i) => !dismissed.has(i.id) && (p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice) && (!p.selectedCategories.length || p.selectedCategories.includes(i.category)));
+    const pool = f.filter((i) => !i.slot && !dismissed.has(i.id) && fitsBudget(i, p) && inPicked(i, p));
     const hits = similarTo(item, pool);
     if (!hits.length) { toast("Nothing similar fits your budget and categories."); return; }
-    const ids = new Set(hits.map((h) => h.id)), here = activeId.current;
-    if (ids.has(here)) hits.splice(hits.findIndex((h) => h.id === here), 1);
-    ids.delete(here);
-    const rest = f.filter((i) => !ids.has(i.id)), at = rest.findIndex((i) => i.id === here) + 1;
-    setQueryRaw(""); setFeed([...rest.slice(0, at), ...hits, ...rest.slice(at)]);
+    const here = f.findIndex((i) => slotOf(i) === activeId.current), cur = f[here];
+    if (cur && hits.some((h) => h.id === cur.id)) hits.splice(hits.findIndex((h) => h.id === cur.id), 1);
+    const ids = new Set(hits.map((h) => h.id)), looped = cur && cur.slot, tag = Date.now();
+    const rest = f.filter((i, n) => !ids.has(i.id) || (looped && n < here)), at = rest.indexOf(cur) + 1;
+    const put = looped ? hits.map((h) => ({ ...h, slot: `${h.id}~s${tag}` })) : hits;
+    setQueryRaw(""); setFeed([...rest.slice(0, at), ...put, ...rest.slice(at)]);
     toast(`${hits.length} similar ${hits.length === 1 ? "gadget is" : "gadgets are"} next in the feed`);
   };
 
@@ -897,14 +927,14 @@ export default function VoltFlow() {
       <div className="vf-strip">
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
-        {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{visible.length.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
+        {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
         {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget hidden<b>Raise to {cap(raiseTo)}</b></button>}
       </div>
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
         <div className="vf-inner">
           {visible.map((item, i) => Math.abs(i - active) <= 2
-            ? <Card key={item.id} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} />
-            : <div key={item.id} className="vf-card" aria-hidden="true" />)}
+            ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} />
+            : <div key={slotOf(item)} className="vf-card" aria-hidden="true" />)}
           <section className="vf-card vf-end">
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
               : <div><Icon as={visible.length ? Check : Info} size={34} />
@@ -923,7 +953,7 @@ export default function VoltFlow() {
     {sheet && sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
       onSimilar={findSimilar} />}
     {sheet && sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
-    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={visible.length} onClose={close} />}
+    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} />}
     {sheet && sheet.type === "wishlist" && <WishSheet list={wishlist} prefs={prefs} onClose={close} onOpen={preview} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} />}
     {sheet && sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
     <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
@@ -940,7 +970,7 @@ const CSS = `
 .vf-root a{color:var(--grn)}
 .vf-root :focus-visible{outline:2px solid var(--grn);outline-offset:2px}
 .vf-feed:focus-visible,.vf-sheet:focus-visible{outline:none!important}
-.vf-feed{position:absolute;inset:0;height:100%;overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;scroll-padding-top:64px;overflow-anchor:none;scrollbar-width:none;padding-top:64px}
+.vf-feed{overflow-anchor:none;position:absolute;inset:0;height:100%;overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;scroll-padding-top:64px;overflow-anchor:none;scrollbar-width:none;padding-top:64px}
 .vf-feed::-webkit-scrollbar{display:none}
 .vf-inner{position:relative}
 .vf-card{position:relative;height:calc(100vh - 64px);height:calc(var(--h) - 64px);scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;display:flex;flex-direction:column;border-bottom:1px solid var(--line);background:var(--bg)}
