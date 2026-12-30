@@ -1,0 +1,985 @@
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
+import {
+  Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
+  ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle,
+} from "lucide-react";
+
+/* ───────────── Editable constants ───────────── */
+const MAX_SEEN = 3000;
+const CATALOG_URL = "./catalog.json";
+const CATALOG_RECHECK_MS = 3 * 3600e3;
+const STALE_DAYS = 3;
+const DUTY_EUR = 3;               // flat duty per tariff category, from 1 July 2026
+const HANDLING_EUR = 2;           // EU handling fee, from 1 November 2026
+const VAT_IT = 0.22;
+const EU_LIMIT = 150;
+const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
+const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
+const PRESETS = [10, 20, 35, 60, 100, 200];
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen" };
+const DEFAULT_PREFS = {
+  maxPrice: 60, includeEuFees: true, vatMode: "full", selectedCategories: [],
+  externalImgMode: true,
+};
+
+const CATS = {
+  esp32: { label: "ESP32", icon: Cpu, variant: "board_compact" },
+  lora_rf: { label: "LoRa / RF", icon: Radio, variant: "lora_node" },
+  audio: { label: "Audio", icon: Headphones, variant: "iem_audio" },
+  arduino_pico: { label: "Arduino / Pico", icon: Zap, variant: "board_usb" },
+  displays_hid: { label: "Displays / HID", icon: Monitor, variant: "display_epaper" },
+  tools_robotics: { label: "Tools / Robotics", icon: Wrench, variant: "tool_module" },
+};
+const CAT_IDS = Object.keys(CATS);
+const VARIANTS = ["board_compact", "board_usb", "lora_node", "iem_audio", "display_epaper", "dial_hmi", "tool_module"];
+const ORIGINS = {
+  eu_stock: { label: "EU Stock", note: "No extra import fee", cls: "ok" },
+  eu_ddp: { label: "EU DDP", note: "Taxes and duties prepaid at checkout", cls: "ok" },
+  non_eu: { label: "Non-EU Direct", note: "Import fees may apply", cls: "warn" },
+};
+/* ───────────── Pure helpers ───────────── */
+const eur = (n) => "€" + Number(n).toFixed(2);
+const cap = (n) => "€" + (Number.isInteger(n) ? n : n.toFixed(2));
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const rng = (a) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+function httpsUrl(v) {
+  try {
+    const u = new URL(String(v));
+    return u.protocol === "https:" && u.hostname.includes(".") && !/(^|\.)example\.(com|org|net)$/.test(u.hostname) ? u : null;
+  } catch { return null; }
+}
+const hostOf = (u) => { const x = httpsUrl(u); return x ? x.hostname.replace(/^www\./, "") : ""; };
+/* Landed cost. Fees apply to non-EU parcels up to €150; above that the normal tariff applies. */
+function landed(item, includeEuFees) {
+  if (!includeEuFees || item.originZone !== "non_eu") return { kind: "none", low: item.priceEur, high: item.priceEur };
+  if (item.priceEur > EU_LIMIT) return { kind: "tariff", low: item.priceEur, high: item.priceEur };
+  return { kind: "fees", low: item.priceEur + UPLIFT_LOW, high: item.priceEur + UPLIFT_HIGH };
+}
+function effectiveMaxPrice(item, includeEuFees, vatMode = "full") {
+  const l = landed(item, includeEuFees);
+  return Math.round((vatMode === "duty" ? l.low : l.high) * 100) / 100;
+}
+
+/* The one gate every outside object passes: live results, stored items and imports. */
+function validateGadget(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const str = (v, n, d = "") => (typeof v === "string" || typeof v === "number" ? clip(String(v).replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), n) || d : d);
+  const name = str(raw.name, 120);
+  const price = typeof raw.priceEur === "number" ? raw.priceEur : parseFloat(raw.priceEur);
+  const url = httpsUrl(raw.url);
+  if (!name || !Number.isFinite(price) || price <= 0 || !url || !CATS[raw.category]) return null;
+  const host = url.hostname.replace(/^www\./, "");
+  const origin = ORIGINS[raw.originZone] ? raw.originZone : "non_eu";
+  const s = raw.specs && typeof raw.specs === "object" ? raw.specs : {};
+  return {
+    id: str(raw.id, 100) || slug(name),
+    name, brand: str(raw.brand, 40, "Unbranded"), mpn: str(raw.mpn, 50) || null, category: raw.category,
+    priceEur: Math.round(price * 100) / 100, priceNote: str(raw.priceNote, 100, "Check VAT and shipping at the shop"),
+    originZone: origin, merchant: str(raw.merchant, 40, host), url: url.href,
+    imageUrl: hostOf(raw.imageUrl) === "cdn.shopify.com" ? raw.imageUrl : null,
+    fetchedAt: str(raw.fetchedAt, 30), hook: str(raw.hook, 110),
+    specs: { chipOrDriver: str(s.chipOrDriver, 60, "—"), connectivity: str(s.connectivity, 60, "—"), ioOrFeature: str(s.ioOrFeature, 60, "—"), power: str(s.power, 60, "—") },
+    pros: (Array.isArray(raw.pros) ? raw.pros : []).map((p) => str(p, 120)).filter(Boolean).slice(0, 3),
+    caveat: str(raw.caveat, 200, "No downside was reported; read the shop page."),
+    svgVariant: VARIANTS.includes(raw.svgVariant) ? raw.svgVariant : CATS[raw.category].variant,
+  };
+}
+function validateSaved(raw) {
+  const g = validateGadget(raw);
+  if (!g) return null;
+  const photo = typeof raw.photo === "string" && raw.photo.length < 400000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(raw.photo) ? raw.photo : null;
+  const at = Number(raw.savedAt);
+  return { ...g, savedPrice: Number.isFinite(raw.savedPrice) && raw.savedPrice > 0 ? raw.savedPrice : g.priceEur, savedAt: Number.isFinite(at) && at > 0 ? at : Date.now(), note: typeof raw.note === "string" ? raw.note.slice(0, 1000) : "", photo };
+}
+function validatePrefs(p) {
+  if (!p || typeof p !== "object") return null;
+  const out = { ...DEFAULT_PREFS };
+  if (p.maxPrice === null || (Number.isFinite(p.maxPrice) && p.maxPrice > 0)) out.maxPrice = p.maxPrice;
+  for (const k of ["includeEuFees", "externalImgMode"]) if (typeof p[k] === "boolean") out[k] = p[k];
+  if (p.vatMode === "duty" || p.vatMode === "full") out.vatMode = p.vatMode;
+  if (Array.isArray(p.selectedCategories)) out.selectedCategories = p.selectedCategories.filter((c) => CATS[c]);
+  return out;
+}
+const strings = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string") : []);
+
+/* ───────────── Catalog and on-device ranking ───────────── */
+async function fetchCatalog() {
+  const res = await fetch(CATALOG_URL, { cache: "no-cache" });
+  if (!res.ok) throw new Error("catalog " + res.status);
+  const c = await res.json(), shops = c.shops || {};
+  const items = (Array.isArray(c.items) ? c.items : []).map((i) => validateGadget({ ...i, fetchedAt: (shops[i.merchant] || {}).checkedAt || c.generatedAt })).filter(Boolean);
+  if (!items.length) throw new Error("empty catalog");
+  return { items, saved: res.headers.get("x-voltflow-saved") === "1", generatedAt: c.generatedAt, ratesDate: c.ratesDate, shops };
+}
+const daysOld = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 864e5)) : null; };
+const ago = (iso) => { const d = daysOld(iso); return d === null ? "earlier" : d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+
+/* Unseen first, then a daily shuffle nudged by what was saved and skipped. Categories take turns. */
+/* Spreads each shop's items out, so a shop with a huge catalog doesn't fill the start of the feed. */
+function mixShops(list) {
+  const total = {}, nth = {};
+  list.forEach((i) => { total[i.merchant] = (total[i.merchant] || 0) + 1; });
+  return list.map((i) => [((nth[i.merchant] = (nth[i.merchant] || 0) + 1) - 0.5) / Math.sqrt(total[i.merchant]) + (hash(i.id) % 97) / 400, i]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+}
+function rank(items, seenIds, tags, wishlist, salt) {
+  const saw = new Set(seenIds), liked = {}, disliked = {};
+  wishlist.forEach((w) => { const k = w.category + w.brand; liked[k] = Math.min(3, (liked[k] || 0) + 1); });
+  tags.forEach((t) => { disliked[t] = Math.min(4, (disliked[t] || 0) + 1); });
+  const score = (i) => { const k = i.category + i.brand; return rng(hash(i.id + salt))() + (i.originZone === "eu_stock" ? 0.12 : 0) + 0.12 * (liked[k] || 0) - 0.3 * (disliked[k] || 0) - (saw.has(i.id) ? 10 : 0); };
+  const groups = CAT_IDS.map((c) => items.filter((i) => i.category === c).map((i) => [score(i), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])).map(mixShops);
+  const out = [], n = Math.max(0, ...groups.map((g) => g.length));
+  for (let r = 0; r < n; r++) for (const g of groups) if (g[r]) out.push(g[r]);
+  return [...out.filter((i) => !saw.has(i.id)), ...out.filter((i) => saw.has(i.id))];
+}
+const words = (s) => s.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
+const haystack = (i) => `${i.name} ${i.brand} ${i.mpn || ""} ${i.merchant} ${CATS[i.category].label} ${Object.values(i.specs).join(" ")} ${i.hook}`.toLowerCase();
+function similarTo(item, items) {
+  const chip = new Set(words(item.specs.chipOrDriver)), name = new Set(words(item.name)), con = new Set(words(item.specs.connectivity));
+  const hits = (set, text, w) => words(text).reduce((n, x) => n + (set.has(x) ? w : 0), 0);
+  return items.filter((i) => i.id !== item.id).map((i) => [(i.category === item.category ? 2 : 0) + (i.svgVariant === item.svgVariant ? 1 : 0) + hits(chip, i.specs.chipOrDriver, 2.5) + hits(name, i.name, 1) + hits(con, i.specs.connectivity, 0.3) - Math.min(2, Math.abs(Math.log(i.priceEur / item.priceEur))), i])
+    .filter((x) => x[0] > 2.5).sort((a, b) => b[0] - a[0]).slice(0, 8).map((x) => x[1]);
+}
+
+/* ───────────── Storage: window.storage with an in-memory fallback ───────────── */
+const hasStorage = () => typeof window !== "undefined" && !!window.storage && typeof window.storage.get === "function";
+async function loadKey(key) {
+  if (!hasStorage()) return { ok: false, value: null };
+  try {
+    const r = await window.storage.get(key, false);
+    if (!r || r.value == null) return { ok: true, value: null };
+    try { return { ok: true, value: JSON.parse(r.value) }; } catch { return { ok: true, value: null }; }
+  } catch {
+    /* A missing key may throw. Only a key that exists but can't be read must be protected from overwriting. */
+    try {
+      const l = await window.storage.list(key, false);
+      return { ok: !((l && l.keys) || []).some((k) => (k.key || k) === key), value: null };
+    } catch { return { ok: false, value: null }; }
+  }
+}
+async function saveKey(key, value) {
+  try { return !!(await window.storage.set(key, JSON.stringify(value), false)); } catch { return false; }
+}
+
+async function saveFile(filename, text, mime) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  try {
+    const t = document.createElement("textarea");
+    t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand("copy"); t.remove(); return ok;
+  } catch { return false; }
+}
+function toCsv(list, fees) {
+  const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = list.map((i) => { const l = landed(i, fees); return [i.name, i.brand, i.mpn, i.category, i.priceEur.toFixed(2), l.low.toFixed(2), l.high.toFixed(2), i.originZone, i.merchant, i.url, i.fetchedAt, new Date(i.savedAt).toISOString(), i.note].map(cell).join(","); });
+  return ["name,brand,mpn,category,price_eur,landed_low_eur,landed_high_eur,origin,merchant,url,price_checked,saved_at,note", ...rows].join("\r\n");
+}
+/* Shrinks a local photo to a small JPEG so a full wishlist stays well below the storage limit. */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onerror = reject;
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = reject;
+      img.onload = () => {
+        const k = Math.min(1, 560 / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+        const x = c.getContext("2d");
+        x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL("image/jpeg", 0.74));
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+/* ───────────── Icons ───────────── */
+function Icon({ as: C, size = 20, ...p }) {
+  if (C) return <C size={size} aria-hidden="true" {...p} />;
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v8M8 12h8" /></svg>;
+}
+
+/* ───────────── Parametric blueprints (viewBox 400 x 260) ───────────── */
+const GOLD = "#d8b25a", STEEL = "#aab4bf", INK = "#e8eef3", GRN = "#34d399", AMB = "#f59e0b";
+const MASKS = [["#0f4a39", "#0a3228"], ["#17365c", "#0f2440"], ["#23272e", "#15181d"], ["#4a1d26", "#30131a"], ["#0d4650", "#092f37"]];
+const range = (n) => Array.from({ length: n }, (_, i) => i);
+
+function chipLabel(item) {
+  const s = `${item.specs.chipOrDriver} ${item.name}`;
+  const m = s.match(/ESP32-?[A-Z]?\d?|RP2\d{3}[AB]?|SX12\d\d|M?F?RC522|PN532|nRF\d+|RTL\d+\w*|HX\d+|BL\d{3}|STM32\w*|SAMD\d+|ATmega\w+|MLX\d+|CS\d{5}|ES\d{4}\w?/i);
+  return clip(m ? m[0].toUpperCase() : item.specs.chipOrDriver.split(/[,(+]/)[0].trim(), 13);
+}
+const T = ({ x, y, s = 9, f = INK, a = "middle", o = 1, w = 600, children, ...r }) => (
+  <text x={x} y={y} fontSize={s} fill={f} textAnchor={a} opacity={o} fontWeight={w} fontFamily="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" {...r}>{children}</text>
+);
+const Pcb = ({ x, y, w, h, r = 7, c }) => (
+  <g>
+    <rect x={x + 5} y={y + 8} width={w} height={h} rx={r} fill="#000" opacity=".45" />
+    <rect x={x} y={y} width={w} height={h} rx={r} fill={c[0]} />
+    <path d={`M${x + w * 0.55} ${y}H${x + w - r}a${r} ${r} 0 0 1 ${r} ${r}V${y + h - r}a${r} ${r} 0 0 1 -${r} ${r}H${x + w * 0.25}Z`} fill={c[1]} opacity=".55" />
+    <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={r} fill="none" stroke="#fff" strokeOpacity=".22" strokeWidth="1" />
+  </g>
+);
+const Chip = ({ x, y, w, h, label, pins = 7 }) => (
+  <g>
+    {range(pins).map((i) => { const px = x + ((i + 0.5) * w) / pins, py = y + ((i + 0.5) * h) / pins; return <path key={i} d={`M${px} ${y - 4}V${y + h + 4}M${x - 4} ${py}H${x + w + 4}`} stroke={STEEL} strokeWidth="2" />; })}
+    <rect x={x} y={y} width={w} height={h} rx="2.5" fill="#14171b" stroke="#3a424b" />
+    <path d={`M${x + 2} ${y + 2}H${x + w - 2}`} stroke="#fff" strokeOpacity=".2" />
+    <circle cx={x + 6} cy={y + 6} r="1.8" fill="#5c6670" />
+    <T x={x + w / 2} y={y + h / 2 + 3} s={Math.min(10, (w - 6) / (label.length * 0.62))}>{label}</T>
+  </g>
+);
+const RfCan = ({ x, y, w, h, label }) => (
+  <g>
+    <rect x={x} y={y - 18} width={w} height={h + 18} rx="2" fill="#16191d" />
+    <path d={`M${x + 6} ${y - 4}V${y - 13}` + range(Math.floor((w - 16) / 12)).map(() => "h6v8h6v-8").join("")} fill="none" stroke={GOLD} strokeWidth="2" />
+    <rect x={x + 2} y={y} width={w - 4} height={h - 2} rx="2" fill="#9aa5b0" />
+    <path d={`M${x + 2} ${y + h - 2}L${x + w - 2} ${y}V${y + h - 2}Z`} fill="#7c8792" />
+    <rect x={x + 4} y={y + 2} width={w - 8} height={h - 6} rx="1.5" fill="none" stroke="#dfe6ec" strokeOpacity=".7" />
+    <T x={x + w / 2} y={y + h / 2} s={Math.min(12, (w - 14) / (label.length * 0.62))} f="#14181c" w={700}>{label}</T>
+    <T x={x + w / 2} y={y + h / 2 + 12} s={7} f="#2a3138">2.4 GHz</T>
+  </g>
+);
+const Usb = ({ x, y, v }) => (
+  <g transform={`translate(${x} ${y})${v ? " rotate(90)" : ""}`}>
+    <rect x="-13" y="-19" width="28" height="38" rx="5" fill="#8f9aa5" /><rect x="-13" y="0" width="28" height="19" rx="5" fill="#75808b" />
+    <rect x="-13" y="-13" width="7" height="26" rx="3.5" fill="#0c0f12" /><path d="M-10 -7V7" stroke={GOLD} strokeWidth="1.6" />
+    <path d="M-2 -15H12" stroke="#fff" strokeOpacity=".5" />
+  </g>
+);
+const Parts = ({ r, spots }) => spots.map(([x, y], i) => {
+  const cap2 = r() > 0.5;
+  return <g key={i}><rect x={x} y={y} width="9" height="5" fill={cap2 ? "#b28b5e" : "#1b1f24"} /><path d={`M${x} ${y}v5M${x + 9} ${y}v5`} stroke="#d5dce2" strokeWidth="2.4" /></g>;
+});
+const Led = ({ x, y, c = GRN }) => <g><circle cx={x} cy={y} r="9" fill={c} opacity=".22" /><rect x={x - 3} y={y - 2} width="6" height="4" rx="1" fill={c} /></g>;
+const Button = ({ x, y }) => <g><rect x={x} y={y} width="16" height="13" rx="1.5" fill="#c3ccd4" /><circle cx={x + 8} cy={y + 6.5} r="3.8" fill="#23282e" /></g>;
+const Dim = ({ x1, y1, x2, y2, label }) => {
+  const v = x1 === x2;
+  return <g opacity=".75"><path d={`M${x1} ${y1}L${x2} ${y2}` + (v ? `M${x1 - 4} ${y1}h8M${x1 - 4} ${y2}h8` : `M${x1} ${y1 - 4}v8M${x2} ${y1 - 4}v8`)} stroke={GRN} strokeWidth="1" fill="none" />
+    {v ? <T x={x1 - 8} y={(y1 + y2) / 2} s={9} f={GRN} transform={`rotate(-90 ${x1 - 8} ${(y1 + y2) / 2})`}>{label}</T> : <T x={(x1 + x2) / 2} y={y1 + 14} s={9} f={GRN}>{label}</T>}</g>;
+};
+const Arcs = ({ x, y, n = 3, a = 0 }) => <g transform={`translate(${x} ${y}) rotate(${a})`}>{range(n).map((i) => <path key={i} d={`M${12 + i * 11} ${-9 - i * 7}a${14 + i * 10} ${14 + i * 10} 0 0 1 0 ${18 + i * 14}`} fill="none" stroke={AMB} strokeWidth="2.2" opacity={0.95 - i * 0.25} />)}</g>;
+const Wave = ({ x, y, w, h, fn, c = GRN, label }) => (
+  <g>
+    <rect x={x} y={y} width={w} height={h} rx="4" fill="#080b0e" stroke="#2a333c" />
+    <path d={range(5).map((i) => `M${x + ((i + 1) * w) / 6} ${y}v${h}`).join("") + `M${x} ${y + h / 2 + 6}h${w}`} stroke="#1c242b" />
+    <path d={"M" + range(161).map((i) => `${(x + 4 + (i / 160) * (w - 8)).toFixed(1)} ${(y + h / 2 + 6 - fn(i / 160) * (h / 2 - 10)).toFixed(1)}`).join("L")} fill="none" stroke={c} strokeWidth="1.7" strokeLinejoin="round" />
+    <T x={x + 6} y={y + 11} s={8} a="start" f={c}>{label}</T>
+  </g>
+);
+
+function BoardCompact({ item, r, c, chip }) {
+  const pads = 6 + Math.floor(r() * 3), h = 176, y = 46;
+  return <g>
+    <Pcb x={128} y={y} w={144} h={h} c={c} r={10} />
+    {range(pads).map((i) => { const py = y + 22 + (i * (h - 40)) / (pads - 1); return <g key={i}><circle cx="132" cy={py} r="6.5" fill={GOLD} /><circle cx="132" cy={py} r="2.6" fill="#0b0e12" /><circle cx="268" cy={py} r="6.5" fill={GOLD} /><circle cx="268" cy={py} r="2.6" fill="#0b0e12" /></g>; })}
+    <Usb x={200} y={48} v />
+    <RfCan x={156} y={104} w={88} h={64} label={chip} />
+    <Button x={150} y={196} /><Button x={234} y={196} />
+    <Led x={200} y={186} c={r() > 0.5 ? GRN : AMB} />
+    <Parts r={r} spots={[[180, 196], [196, 200], [212, 196], [156, 70], [234, 70]]} />
+    <Dim x1={104} y1={y} x2={104} y2={y + h} label="castellated pads" />
+    <Callout x={272} y={136} tx={296} lines={[item.brand, item.mpn || "dev board"]} />
+  </g>;
+}
+const Callout = ({ x, y, tx, lines }) => <g><path d={`M${x - 26} ${y}L${tx - 4} ${y}`} stroke={GRN} strokeWidth="1" /><circle cx={x - 26} cy={y} r="2.5" fill={GRN} />{lines.map((l, i) => <T key={i} x={tx} y={y + 3 + i * 13} a="start" s={9.5} f={i ? "#93a0ac" : INK}>{clip(l, 17)}</T>)}</g>;
+
+function BoardUsb({ item, r, c, chip }) {
+  const pins = 14 + Math.floor(r() * 4), wifi = /wi-?fi|ble|bluetooth/i.test(item.specs.connectivity);
+  return <g>
+    <Pcb x={44} y={76} w={312} h={112} c={c} />
+    {range(pins).map((i) => { const px = 78 + (i * 262) / (pins - 1); return <g key={i}><rect x={px - 5} y="80" width="10" height="13" rx="1.5" fill="#101317" /><rect x={px - 2} y="66" width="4" height="22" fill={GOLD} /><rect x={px - 5} y="171" width="10" height="13" rx="1.5" fill="#101317" /><rect x={px - 2} y="176" width="4" height="22" fill={GOLD} /></g>; })}
+    <Usb x={48} y={132} />
+    <Chip x={150} y={108} w={52} h={48} label={chip} />
+    {wifi ? <g transform="rotate(90 300 132)"><RfCan x={270} y={118} w={60} h={50} label="RADIO" /></g> : <Chip x={262} y={114} w={40} h={34} label="FLASH" pins={5} />}
+    <Button x={86} y={112} /><Button x={86} y={138} />
+    <rect x="216" y="120" width="22" height="10" rx="5" fill="#c3ccd4" /><Led x={124} y={106} /><Led x={124} y={158} c={AMB} />
+    <Parts r={r} spots={[[114, 128], [114, 138], [214, 142], [230, 142], [214, 106]]} />
+    <T x={232} y={164} s={7.5} o={0.85}>{clip(item.brand.toUpperCase(), 14)}</T>
+    <Dim x1={44} y1={214} x2={356} y2={214} label={`${pins} x 2 header, 2.54 mm pitch`} />
+  </g>;
+}
+
+function LoraNode({ item, r, c, chip }) {
+  const nfc = /rfid|nfc/i.test(item.name + item.specs.chipOrDriver), k = 3 + r() * 3;
+  if (nfc) return <g>
+    <Pcb x={56} y={34} w={226} h={136} c={c} />
+    {range(5).map((i) => <rect key={i} x={68 + i * 6} y={46 + i * 6} width={118 - i * 12} height={112 - i * 12} rx={8} fill="none" stroke={GOLD} strokeWidth="2.2" />)}
+    <Chip x={214} y={82} w={40} h={38} label={chip} pins={6} />
+    <Parts r={r} spots={[[200, 58], [216, 58], [232, 58], [200, 142], [216, 142]]} />
+    {range(8).map((i) => <circle key={i} cx={272} cy={48 + i * 15} r="4" fill={GOLD} />)}
+    <g transform="rotate(12 330 90)"><rect x="304" y="44" width="58" height="86" rx="7" fill="#e6ebef" /><path d="M304 100L362 60V123a7 7 0 0 1-7 7H311a7 7 0 0 1-7-7Z" fill="#c4ccd3" /><T x={333} y={92} f="#20262c" s={10}>TAG</T></g>
+    <Wave x={56} y={192} w={300} h={50} c={AMB} label="13.56 MHz load modulation" fn={(t) => Math.sin(t * 150) * (Math.sin(t * k * 9) > 0 ? 0.75 : 0.32)} />
+  </g>;
+  return <g>
+    <rect x="318" y="24" width="13" height="112" rx="6" fill="#20262c" /><rect x="318" y="24" width="5" height="112" rx="2.5" fill="#46515b" />
+    <rect x="316" y="132" width="17" height="18" rx="2" fill={GOLD} /><path d="M316 137h17M316 142h17" stroke="#8a6d2c" />
+    <Pcb x={62} y={72} w={248} h={100} c={c} /><rect x="304" y="144" width="22" height="12" fill={GOLD} />
+    <Usb x={66} y={122} />
+    <Chip x={112} y={98} w={48} h={46} label={chip} />
+    <rect x="194" y="92" width="70" height="60" rx="3" fill="#9aa5b0" /><path d="M194 152L264 92V152Z" fill="#7c8792" /><T x={229} y={119} s={11} f="#14181c">{/SX\d+/.test(item.specs.chipOrDriver) ? item.specs.chipOrDriver.match(/SX\d+/)[0] : "RF"}</T><T x={229} y={132} s={7.5} f="#2a3138">868 MHz</T>
+    <path d="M264 128H282V150H304" fill="none" stroke={GOLD} strokeWidth="3" />
+    <Led x={92} y={88} /><Parts r={r} spots={[[172, 100], [172, 114], [172, 128], [276, 100], [290, 100]]} />
+    <Arcs x={326} y={46} /><Arcs x={322} y={46} a={180} />
+    <Wave x={62} y={194} w={276} h={50} label="LoRa chirp" c={GRN} fn={(t) => { const u = (t * k) % 1; return Math.sin(u * u * 60) * 0.8; }} />
+  </g>;
+}
+
+function IemAudio({ item, r, c }) {
+  const dac = /dac|dongle|amp|receiver/i.test(item.name), k = r();
+  if (dac) return <g>
+    <path d="M88 92C40 92 40 150 92 146" fill="none" stroke="#0b0e12" strokeWidth="17" /><path d="M88 92C40 92 40 150 92 146" fill="none" stroke="#59636d" strokeWidth="11" strokeDasharray="4 2" />
+    <rect x="86" y="80" width="42" height="25" rx="7" fill="#a4afb9" /><rect x="126" y="85" width="22" height="15" rx="6" fill="#d9e0e6" /><rect x="132" y="90" width="12" height="5" rx="2.5" fill="#20262c" />
+    <rect x="95" y="124" width="212" height="54" rx="14" fill="#000" opacity=".5" /><rect x="90" y="118" width="212" height="54" rx="14" fill="#3b444d" /><path d="M90 148H302V158a14 14 0 0 1-14 14H104a14 14 0 0 1-14-14Z" fill="#272e35" /><path d="M104 119.5H288" stroke="#fff" strokeOpacity=".45" />
+    <T x={184} y={150} s={14}>{clip((item.mpn || item.brand).toUpperCase(), 14)}</T><Led x={270} y={145} />
+    <rect x="300" y="132" width="15" height="26" rx="3" fill={GOLD} /><circle cx="312" cy="145" r="5.5" fill="#0b0e12" />
+    <path d="M330 145h30" stroke={GRN} strokeDasharray="3 3" /><T x={346} y={136} s={9} f={GRN}>3.5 mm</T>
+    <Wave x={90} y={194} w={224} h={50} label="D/A output" fn={(t) => Math.round(Math.sin(t * (12 + k * 8)) * 6) / 7.5} />
+    <T x={150} y={64} a="start" s={10} f="#93a0ac">USB-C in</T><path d="M146 61L112 78" stroke={GRN} />
+  </g>;
+  const shell = (x, flip) => <g transform={`translate(${x} 92) scale(${flip ? -1 : 1} 1)`}>
+    <path d="M-40 -16C-40 -48 -6 -58 22 -46C50 -34 52 8 32 32C14 54 -18 46 -30 24C-37 11 -40 -2 -40 -16Z" fill="#000" opacity=".45" transform="translate(4 7)" />
+    <path d="M-34 -6L-64 -20a7 7 0 0 0-9 5l-5 15a7 7 0 0 0 5 8l36 9Z" fill="#aab4bf" /><path d="M-66 -21L-78 14" stroke="#15181c" strokeWidth="6" strokeDasharray="2 2" />
+    <path d="M-40 -16C-40 -48 -6 -58 22 -46C50 -34 52 8 32 32C14 54 -18 46 -30 24C-37 11 -40 -2 -40 -16Z" fill={c[0]} stroke="#fff" strokeOpacity=".25" />
+    <path d="M44 -20C52 4 44 20 32 32C14 54 -18 46 -30 24C0 34 34 16 44 -20Z" fill={c[1]} />
+    {[27, 20, 13].map((q, i) => <circle key={q} cx="4" cy="-6" r={q} fill={i === 2 ? "#2b3239" : "none"} stroke={i ? STEEL : GOLD} strokeWidth={i ? 1.4 : 2.4} />)}<circle cx="4" cy="-6" r="4" fill={GOLD} />
+    <rect x="12" y="-60" width="16" height="13" rx="2" fill="#15181c" /><path d="M16 -60v-4M24 -60v-4" stroke={GOLD} strokeWidth="2.4" />
+  </g>;
+  const cable = "M106 28C40 10 34 130 118 168S196 190 200 206M294 28C360 10 366 130 282 168S204 190 200 206";
+  return <g>
+    <path d={cable} fill="none" stroke="#5e6974" strokeWidth="6" /><path d={cable} fill="none" stroke="#c8d0d7" strokeWidth="4" strokeDasharray="4 3" />
+    {shell(126, false)}{shell(274, true)}
+    <rect x="192" y="198" width="16" height="22" rx="3" fill="#23292f" /><rect x="195" y="220" width="10" height="24" rx="2" fill={GOLD} /><path d="M195 227h10M195 234h10" stroke="#0b0e12" strokeWidth="2" /><path d="M197 244h6l-3 8Z" fill={GOLD} />
+    <Wave x={222} y={200} w={150} h={48} label="20 Hz – 20 kHz" fn={(t) => 0.35 * Math.exp(-t * (4 + k * 5)) - 0.15 + 0.6 * Math.exp(-((t - 0.68) ** 2) * 60) - 0.5 * Math.max(0, t - 0.8)} />
+    <T x={104} y={232} s={10} f="#93a0ac">{clip(item.specs.chipOrDriver, 24)}</T>
+  </g>;
+}
+
+function Epaper({ item, r, c, chip }) {
+  if (/macro|keybow|keypad|key ?pad|keyboard/i.test(item.name)) return <g>
+    <Pcb x={106} y={28} w={188} h={204} c={["#2a3037", "#1b2026"]} r={12} />
+    {range(16).map((i) => { const x = 119 + (i % 4) * 42, y = 41 + Math.floor(i / 4) * 46, on = r() > 0.55, k = on ? (r() > 0.5 ? GRN : AMB) : "#5c6872"; return <g key={i}><rect x={x - 2} y={y - 1} width="39" height="42" rx="7" fill={k} opacity={on ? 0.45 : 0.15} /><rect x={x} y={y + 2} width="35" height="37" rx="5" fill="#0f1215" /><rect x={x + 3} y={y + 2} width="29" height="29" rx="4" fill={on ? k : "#d5dce2"} /><path d={`M${x + 5} ${y + 4}h25`} stroke="#fff" strokeOpacity=".7" /></g>; })}
+    <Usb x={200} y={26} v /><Callout x={294} y={130} tx={316} lines={[chip, "USB HID"]} />
+  </g>;
+  const glyph = range(64).map((i) => { const x = i % 8, y = Math.floor(i / 8); return { x: x < 4 ? x : 7 - x, y }; });
+  const bits = range(32).map(() => r() > 0.45), bars = range(9).map(() => 6 + r() * 34);
+  return <g>
+    <Pcb x={46} y={32} w={308} h={196} c={c} r={10} />
+    {[[58, 44], [342, 44], [58, 216], [342, 216]].map(([x, y]) => <g key={x + "" + y}><circle cx={x} cy={y} r="6" fill={GOLD} /><circle cx={x} cy={y} r="3" fill="#0b0e12" /></g>)}
+    <rect x="76" y="44" width="248" height="158" rx="4" fill="#f1efe6" /><rect x="86" y="53" width="228" height="140" fill="#dcdacd" />
+    {glyph.map((g, i) => bits[g.y * 4 + g.x] && <rect key={i} x={98 + (i % 8) * 8} y={66 + Math.floor(i / 8) * 8} width="8" height="8" fill="#1b1d1c" />)}
+    <T x={176} y={80} a="start" s={13} f="#1b1d1c" w={800}>{clip(item.brand, 16)}</T><T x={176} y={97} a="start" s={9.5} f="#1b1d1c">{clip(item.specs.ioOrFeature, 23)}</T>
+    <rect x="176" y="106" width="126" height="18" fill="#a92a25" /><T x={239} y={119} s={10} f="#fff">{chip}</T>
+    <path d="M98 184H302" stroke="#1b1d1c" strokeWidth="2" />{bars.map((b, i) => <rect key={i} x={100 + i * 23} y={183 - b} width="15" height={b} fill={i % 4 === 2 ? "#a92a25" : "#1b1d1c"} />)}
+    <path d="M160 202h80l6 10h-92Z" fill="#b57a2c" />{range(3).map((i) => <Button key={i} x={92 + i * 24} y={209} />)}<Usb x={350} y={130} /><T x={290} y={219} s={8.5}>{clip(item.name.split(" ").slice(0, 2).join(" "), 16)}</T>
+  </g>;
+}
+
+function Dial({ item, r, chip }) {
+  const v = 0.25 + r() * 0.6, a = (Math.PI / 180) * (135 + 270 * v), p = (q, s) => [200 + Math.cos(q) * s, 130 + Math.sin(q) * s], [ex, ey] = p(a, 64), [sx, sy] = p((Math.PI / 180) * 135, 64), [mx, my] = p((Math.PI / 180) * 405, 64);
+  return <g>
+    <circle cx="206" cy="140" r="110" fill="#000" opacity=".45" /><circle cx="200" cy="130" r="110" fill="#4b555f" />
+    {range(72).map((i) => { const [x1, y1] = p((i * Math.PI) / 36, 99), [x2, y2] = p((i * Math.PI) / 36, 109); return <path key={i} d={`M${x1} ${y1}L${x2} ${y2}`} stroke={Math.sin((i * Math.PI) / 36) < 0 ? "#c9d2da" : "#1e242a"} strokeWidth="4" />; })}
+    <circle cx="200" cy="130" r="97" fill="#2a3138" /><path d="M103 130a97 97 0 0 1 194 0" fill="#39424b" /><circle cx="200" cy="130" r="83" fill="#07090b" stroke="#0f1317" strokeWidth="4" />
+    <path d={`M${sx} ${sy}A64 64 0 1 1 ${mx} ${my}`} fill="none" stroke="#1d252c" strokeWidth="11" strokeLinecap="round" />
+    <path d={`M${sx} ${sy}A64 64 0 ${v * 270 > 180 ? 1 : 0} 1 ${ex} ${ey}`} fill="none" stroke={AMB} strokeWidth="11" strokeLinecap="round" /><circle cx={ex} cy={ey} r="8" fill="#fff" />
+    <T x={200} y={138} s={36} w={700}>{Math.round(v * 100)}</T><T x={200} y={156} s={10} f="#93a0ac">{chip}</T><T x={200} y={190} s={9} f={GRN}>READY</T>
+    <path d="M94 60A128 128 0 0 1 142 16M136 22l6 -6 2 9" fill="none" stroke={GRN} strokeWidth="2" /><path d="M306 60A128 128 0 0 0 258 16M264 22l-6 -6 -2 9" fill="none" stroke={GRN} strokeWidth="2" />
+    <T x={58} y={150} s={9.5} f="#93a0ac">encoder</T><T x={344} y={150} s={9.5} f="#93a0ac">{clip(item.brand, 14)}</T>
+  </g>;
+}
+
+function Tool({ item, r, c, chip }) {
+  if (/solder|iron|pinecil/i.test(item.name)) { const t = 280 + Math.round(r() * 12) * 10; return <g transform="rotate(-14 200 130)">
+    <circle cx="368" cy="130" r="30" fill={AMB} opacity=".16" /><circle cx="368" cy="130" r="16" fill={AMB} opacity=".3" />
+    <path d="M256 123H330L372 129V131L330 137H256Z" fill="#c3ccd4" /><path d="M256 130H372V131L330 137H256Z" fill="#828e99" /><path d="M346 125.5L372 129V131L346 134.5Z" fill={AMB} />
+    <rect x="236" y="115" width="26" height="30" rx="3" fill="#7c8792" /><path d="M242 115v30M249 115v30M256 115v30" stroke="#4b555f" strokeWidth="2" />
+    <rect x="34" y="117" width="206" height="42" rx="12" fill="#000" opacity=".45" /><rect x="28" y="108" width="212" height="44" rx="12" fill="#2f5a9b" /><path d="M28 132H240V140a12 12 0 0 1-12 12H40a12 12 0 0 1-12-12Z" fill="#21427a" /><path d="M42 110H228" stroke="#fff" strokeOpacity=".4" />
+    <rect x="104" y="114" width="72" height="27" rx="3" fill="#050708" stroke="#10151a" /><T x={140} y={133} s={15} f={GRN}>{t}°C</T>
+    <circle cx="196" cy="128" r="7.5" fill="#dbe3ea" /><circle cx="86" cy="128" r="7.5" fill="#dbe3ea" /><T x={196} y={131} s={9} f="#20262c">+</T><T x={86} y={131} s={9} f="#20262c">-</T>
+    {range(5).map((i) => <path key={i} d={`M${216 + i * 5} 114v32`} stroke="#17315c" strokeWidth="2" />)}<rect x="20" y="119" width="14" height="22" rx="4" fill="#9aa5b0" /><rect x="20" y="124" width="5" height="12" rx="2.5" fill="#0b0e12" />
+    {range(3).map((i) => <path key={i} d={`M${352 + i * 12} 108q-6 -8 0 -16t0 -16`} fill="none" stroke={AMB} strokeWidth="2" opacity={0.9 - i * 0.2} />)}<T x={134} y={178} s={10} f="#93a0ac">{clip(item.specs.power, 28)}</T>
+  </g>; }
+  const thermal = /therm|MLX|infrared|\bIR\b/i.test(item.name + item.specs.chipOrDriver);
+  const heat = thermal ? ["#1c1440", "#4a1a63", "#8f2a5c", "#d0483a", "#f08a24", "#fbd75b"] : ["#0d1a20", "#14303a", "#1d4a55", "#2f6d78", "#5d9ba3", "#a9d3d6"], hx = 3 + r() * 7, hy = 2 + r() * 5;
+  return <g>
+    <Pcb x={30} y={48} w={156} h={164} c={c} /><circle cx="42" cy="60" r="5" fill={GOLD} /><circle cx="174" cy="60" r="5" fill={GOLD} />
+    <rect x="66" y="70" width="84" height="84" rx="6" fill="#171b1f" stroke="#48525c" /><circle cx="108" cy="112" r="34" fill="#2b3239" /><circle cx="108" cy="112" r="26" fill="#0a0d10" stroke={STEEL} strokeWidth="2.5" /><circle cx="108" cy="112" r="16" fill="#153b46" /><path d="M97 104a14 14 0 0 1 14 -7" stroke="#d9f5ff" strokeWidth="3.5" fill="none" strokeLinecap="round" />
+    <Chip x={74} y={170} w={56} h={24} label={chip} pins={6} />{range(6).map((i) => <circle key={i} cx={48} cy={92 + i * 18} r="5" fill={GOLD} />)}<Led x={160} y={182} /><Parts r={r} spots={[[146, 166], [146, 194], [158, 80]]} />
+    <path d="M142 90L214 48M142 134L214 212" stroke={AMB} strokeDasharray="4 4" />
+    <rect x="212" y="46" width="162" height="124" rx="3" fill="#07090b" stroke="#2a333c" />
+    {range(108).map((i) => { const x = i % 12, y = Math.floor(i / 12), d = Math.exp(-((x - hx) ** 2 + (y - hy) ** 2) / 14) + r() * 0.16; return <rect key={i} x={216 + x * 12.8} y={50 + y * 12.8} width="12.9" height="12.9" fill={heat[Math.min(5, Math.floor(d * 5.4))]} />; })}
+    {!thermal && <rect x={Math.max(216, 222 + hx * 12.8 - 34)} y={Math.max(50, 56 + hy * 12.8 - 30)} width="68" height="60" fill="none" stroke={AMB} strokeWidth="2" />}
+    <path d={`M${222 + hx * 12.8} ${40 + hy * 12.8 + 6}v26M${209 + hx * 12.8} ${56 + hy * 12.8 + 3}h26`} stroke="#fff" strokeWidth="1.5" />
+    <T x={293} y={188} s={9.5} f="#93a0ac">{clip(item.specs.ioOrFeature, 27)}</T><T x={293} y={204} s={9.5} f={AMB}>sensor view, simulated</T>
+  </g>;
+}
+
+const DRAW = { board_compact: BoardCompact, board_usb: BoardUsb, lora_node: LoraNode, iem_audio: IemAudio, display_epaper: Epaper, dial_hmi: Dial, tool_module: Tool };
+const Blueprint = React.memo(function Blueprint({ item }) {
+  const seedN = hash(item.id), r = rng(seedN), Draw = DRAW[item.svgVariant];
+  return <svg className="vf-svg" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Illustrative schematic of ${item.name}, not a product photo`}>
+    {Draw({ item, r, c: MASKS[seedN % MASKS.length], chip: chipLabel(item) })}
+  </svg>;
+});
+
+/* Shop photos come from the shops' image server. Switched off, offline or broken: the drawing takes over. */
+function Visual({ item, photo, exportMode }) {
+  const [step, setStep] = useState(0), [ready, setReady] = useState(false); // 0 cacheable request, 1 plain request, 2 give up
+  if (photo) return <img className="vf-photo" src={photo} alt={`Your photo of ${item.name}`} />;
+  if (!exportMode || !item.imageUrl || step === 2) return <Blueprint item={item} />;
+  return <>{!ready && <Blueprint item={item} />}
+    <img key={step} className={"vf-photo shop" + (ready ? "" : " wait")} src={item.imageUrl} alt={item.name} decoding="async" crossOrigin={step === 0 ? "anonymous" : undefined} referrerPolicy="no-referrer" onLoad={() => setReady(true)} onError={() => setStep((n) => n + 1)} /></>;
+}
+
+/* ───────────── Small UI pieces ───────────── */
+const Btn = ({ icon, children, className = "", ...p }) => <button type="button" className={"vf-btn " + className} {...p}>{icon && <Icon as={icon} size={17} />}{children}</button>;
+const Toggle = ({ on, onChange, label, hint }) => (
+  <button type="button" role="switch" aria-checked={on} className="vf-toggle" onClick={() => onChange(!on)}>
+    <span><b>{label}</b>{hint && <small>{hint}</small>}</span><i className={on ? "on" : ""} />
+  </button>
+);
+const OutLink = ({ href, children, className = "" }) => <a className={className} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+
+function Sheet({ title, onClose, children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const back = document.activeElement;
+    if (ref.current) ref.current.focus();
+    return () => { if (back && back.isConnected && back.focus) back.focus({ preventScroll: true }); };
+  }, []);
+  return <div className="vf-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="vf-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
+      <header><h2>{title}</h2><button type="button" className="vf-icon" aria-label="Close" onClick={onClose}><Icon as={X} /></button></header>
+      <div className="vf-body">{children}</div>
+    </div>
+  </div>;
+}
+
+function Badges({ item, prefs }) {
+  const o = ORIGINS[item.originZone];
+  return <div className="vf-badges">
+    <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
+    <span className={"vf-badge " + (daysOld(item.fetchedAt) > STALE_DAYS ? "live" : "dim")}>Checked {ago(item.fetchedAt)}</span>
+    {prefs.maxPrice !== null && effectiveMaxPrice(item, prefs.includeEuFees, prefs.vatMode) <= prefs.maxPrice && <span className="vf-badge ok ghost">Under {cap(prefs.maxPrice)}</span>}
+  </div>;
+}
+function LandedNote({ item, prefs }) {
+  const l = landed(item, prefs.includeEuFees);
+  if (l.kind === "fees") return <span className="vf-land">{eur(l.low)}–{eur(l.high)} landed, est.</span>;
+  if (l.kind === "tariff") return <span className="vf-land">Normal tariff applies (&gt;€150)</span>;
+  return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : "no extra import fee"}</span>;
+}
+
+const Card = React.memo(function Card({ item, prefs, saved, photo, wishCount, on, index, total }) {
+  const chips = [item.specs.chipOrDriver, item.specs.connectivity, item.specs.ioOrFeature].filter((x) => x && x !== "—").slice(0, 3);
+  return <article className="vf-card" aria-posinset={index + 1} aria-setsize={total} aria-label={item.name}>
+    <div className="vf-stage"><div className="vf-glow" /><Visual key={item.id} item={item} photo={photo} exportMode={prefs.externalImgMode} /></div>
+    <div className="vf-info"><div className="vf-col">
+      <Badges item={item} prefs={prefs} />
+      <h2>{item.name}</h2>
+      <p className="vf-hook">{item.hook}</p>
+      <div className="vf-chips">{chips.map((c, i) => <span key={i}>{clip(c, 34)}</span>)}</div>
+      <div className="vf-price"><strong>{eur(item.priceEur)}</strong><LandedNote item={item} prefs={prefs} /></div>
+      <OutLink className="vf-shop" href={item.url}><Icon as={ExternalLink} size={15} />{item.merchant}<small>{hostOf(item.url)}</small></OutLink>
+    </div></div>
+    <div className="vf-rail">
+      <button type="button" className={saved ? "saved" : ""} aria-pressed={saved} aria-label={saved ? "Remove from wishlist" : "Save to wishlist"} onClick={() => on.wish(item)}><Icon as={Heart} size={24} fill={saved ? "currentColor" : "none"} /><small>{wishCount}</small></button>
+      <button type="button" aria-label="Open quick preview" onClick={() => on.preview(item)}><Icon as={Eye} size={24} /><small>Preview</small></button>
+      <button type="button" aria-label="Not interested, hide this" onClick={() => on.skip(item)}><Icon as={X} size={24} /><small>Skip</small></button>
+      <button type="button" aria-label="Copy product link" onClick={() => on.share(item)}><Icon as={Share2} size={22} /><small>Copy</small></button>
+      <div className="vf-nav"><button type="button" aria-label="Previous card" disabled={index === 0} onClick={() => on.move(-1)}><Icon as={ChevronUp} /></button><button type="button" aria-label="Next card" onClick={() => on.move(1)}><Icon as={ChevronDown} /></button></div>
+    </div>
+  </article>;
+});
+
+function PreviewSheet({ item, saved, prefs, onClose, onWish, onPhoto, onSimilar }) {
+  const l = landed(item, prefs.includeEuFees);
+  const low = l.kind === "fees", specs = item.specs;
+  const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], ["Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], ["I/O and features", specs.ioOrFeature], ["Power", specs.power]];
+  return <Sheet title="Anteprima" onClose={onClose}>
+    <div className="vf-pv"><div className="vf-glow" /><Visual item={item} photo={saved && saved.photo} exportMode={prefs.externalImgMode} /></div>
+    <Badges item={item} prefs={prefs} />
+    <h3 className="vf-title">{item.name}</h3><p>{item.hook}</p>
+    <div className="vf-row"><OutLink className="vf-btn main" href={item.url}><Icon as={ExternalLink} size={17} />Open at {item.merchant}</OutLink>
+      <Btn icon={Heart} onClick={() => onWish(item)}>{saved ? "Saved, remove" : "Save"}</Btn>
+      <Btn icon={Search} onClick={() => onSimilar(item)}>Find similar</Btn></div>
+    <h4>Specs</h4>
+    <table><tbody>{rows.map(([k, v]) => <tr key={k}><th scope="row">{k}</th><td>{v}</td></tr>)}</tbody></table>
+    <h4>Landed cost in Italy</h4>
+    <table className="num"><tbody>
+      <tr><th scope="row">Base price<small>{item.priceNote}</small></th><td>{eur(item.priceEur)}</td></tr>
+      {low && <>
+        <tr><th scope="row">Flat customs duty<small>per tariff category, since 1 July 2026</small></th><td>+{eur(DUTY_EUR)}</td></tr>
+        <tr><th scope="row">EU handling fee<small>per item, since 1 November 2026</small></th><td>+{eur(HANDLING_EUR)}</td></tr>
+        <tr><th scope="row">22% VAT on those charges<small>on the duty only, or on both</small></th><td>+{eur(DUTY_EUR * VAT_IT)} to +{eur((DUTY_EUR + HANDLING_EUR) * VAT_IT)}</td></tr>
+        <tr className="sum"><th scope="row">Estimated total</th><td>{eur(l.low)} to {eur(l.high)}</td></tr></>}
+      {l.kind === "tariff" && <tr className="sum"><th scope="row">Import charges</th><td>Normal tariff applies (&gt;€150)</td></tr>}
+      {l.kind === "none" && <tr className="sum"><th scope="row">Import charges</th><td>{item.originZone === "non_eu" ? "Estimate is switched off" : ORIGINS[item.originZone].note}</td></tr>}
+    </tbody></table>
+    {item.originZone === "non_eu" && <p className="vf-fine">An estimate, not tax advice. It leaves out courier shipping and any separate national fee, and assumes the base price already includes Italian VAT on the goods. If the shop doesn't charge VAT at checkout, expect 22% more on the price itself.</p>}
+    <h4>Worth knowing</h4>
+    <ul className="vf-pros">{item.pros.map((p, i) => <li key={i}><Icon as={Check} size={16} />{p}</li>)}<li className="con"><Icon as={AlertCircle} size={16} />{item.caveat}</li></ul>
+    <h4>Source</h4>
+    <p className="vf-src">Price and stock read from <OutLink href={item.url}>{hostOf(item.url)}</OutLink> {ago(item.fetchedAt)}. The shop page always has the final price.</p>
+    {saved && <div className="vf-row"><label className="vf-btn"><Icon as={Upload} size={17} />{saved.photo ? "Replace your photo" : "Add your own photo"}<input type="file" accept="image/*" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) onPhoto(item, f); }} /></label>
+      {saved.photo && <Btn icon={Trash2} onClick={() => onPhoto(item, null)}>Remove photo</Btn>}</div>}
+  </Sheet>;
+}
+
+function BudgetSheet({ prefs, setPref, onClose }) {
+  const [draft, setDraft] = useState(prefs.maxPrice === null ? "" : String(prefs.maxPrice));
+  const set = (v) => { setDraft(v === null ? "" : String(v)); setPref({ maxPrice: v }); };
+  return <Sheet title="Budget" onClose={onClose}>
+    <label className="vf-field" htmlFor="vf-max">Max price per gadget<span><i>€</i><input id="vf-max" type="number" inputMode="decimal" min="1" step="1" placeholder="Any" value={draft}
+      onChange={(e) => { setDraft(e.target.value); const n = parseFloat(e.target.value); if (e.target.value === "") setPref({ maxPrice: null }); else if (Number.isFinite(n) && n > 0) setPref({ maxPrice: n }); }} /></span></label>
+    <input className="vf-range" type="range" min="5" max="250" step="1" aria-label="Max price slider" value={Math.min(250, Math.max(5, prefs.maxPrice === null ? 250 : prefs.maxPrice))} onChange={(e) => set(Number(e.target.value))} />
+    <div className="vf-ends"><span>€5</span><span>€250</span></div>
+    <div className="vf-pick">{PRESETS.map((p) => <button type="button" key={p} aria-pressed={prefs.maxPrice === p} onClick={() => set(p)}>€{p}</button>)}<button type="button" aria-pressed={prefs.maxPrice === null} onClick={() => set(null)}>Any</button></div>
+    <Toggle on={prefs.includeEuFees} onChange={(v) => setPref({ includeEuFees: v })} label="EU / Italy landed cost" hint={`Adds +€${UPLIFT_LOW.toFixed(2)} to +€${UPLIFT_HIGH.toFixed(2)} to non-EU parcels up to €150`} />
+    <p className="vf-fine">That is the €3 flat duty, the €2 handling fee and 22% VAT on them. Each card is checked against your limit using the {prefs.vatMode === "duty" ? "lower" : "upper"} figure. It is an estimate, not tax advice, and leaves out shipping and national fees.</p>
+  </Sheet>;
+}
+
+function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose }) {
+  const sel = prefs.selectedCategories;
+  const flip = (c) => { const n = sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c]; setPref({ selectedCategories: n.length === CAT_IDS.length ? [] : n }); };
+  return <Sheet title="Search and categories" onClose={onClose}>
+    <label className="vf-find" htmlFor="vf-q"><Icon as={Search} /><input id="vf-q" type="search" enterKeyHint="search" autoComplete="off" aria-label="Search gadgets" placeholder="Try esp32-c6, e-paper, CS43131" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onClose(); }} /></label>
+    <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
+      {CAT_IDS.map((c) => <button type="button" key={c} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
+    <p className="vf-fine">Counts show gadgets within your budget.</p>
+    <Btn className="main" onClick={onClose}>Show {found} {found === 1 ? "gadget" : "gadgets"}</Btn>
+  </Sheet>;
+}
+
+function WishSheet({ list, prefs, onClose, onOpen, onDelete, onNote, onImport, toast }) {
+  const sum = list.reduce((a, i) => { const l = landed(i, prefs.includeEuFees); return { b: a.b + i.priceEur, lo: a.lo + l.low, hi: a.hi + l.high, t: a.t || l.kind === "tariff" }; }, { b: 0, lo: 0, hi: 0, t: false });
+  const json = () => JSON.stringify({ app: "voltflow", version: 1, exportedAt: new Date().toISOString(), items: list }, null, 2);
+  const save = async (name, text, mime) => { try { await saveFile(name, text, mime); } catch { toast("The file wasn't saved. Try Copy JSON instead."); } };
+  const read = (f) => { const fr = new FileReader(); fr.onload = () => onImport(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
+  return <Sheet title={`Wishlist (${list.length})`} onClose={onClose}>
+    {list.length > 0 && <div className="vf-sum"><div><small>Base total</small><strong>{eur(sum.b)}</strong></div><div><small>Landed total, est.</small><strong className={sum.hi > sum.b ? "amb" : ""}>{sum.hi > sum.b ? `${eur(sum.lo)}–${eur(sum.hi)}` : eur(sum.b)}</strong></div></div>}
+    {sum.t && <p className="vf-fine">An item over €150 also pays the normal tariff, which this total leaves out.</p>}
+    {!list.length && <p className="vf-empty">Nothing saved yet. Tap the heart on a card and it will wait for you here.</p>}
+    <ul className="vf-wish">{list.map((i) => { const over = prefs.maxPrice !== null && effectiveMaxPrice(i, prefs.includeEuFees, prefs.vatMode) > prefs.maxPrice; return <li key={i.id}>
+      <button type="button" className="vf-thumb" aria-label={`Preview ${i.name}`} onClick={() => onOpen(i)}><Visual item={i} photo={i.photo} exportMode={prefs.externalImgMode} /></button>
+      <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} />{over && <em>Over Budget</em>}</p>
+        {i.priceEur !== i.savedPrice && <p className={i.priceEur < i.savedPrice ? "vf-down" : "vf-up"}>{i.priceEur < i.savedPrice ? "Down" : "Up"} {eur(Math.abs(i.savedPrice - i.priceEur))} since you saved it</p>}
+        <OutLink href={i.url}>{i.merchant}</OutLink>
+        <textarea rows="1" aria-label={`Note for ${i.name}`} placeholder="Add a note" maxLength={1000} value={i.note} onChange={(e) => onNote(i.id, e.target.value)} /></div>
+      <button type="button" className="vf-icon" aria-label={`Delete ${i.name}`} onClick={() => onDelete(i)}><Icon as={Trash2} size={18} /></button></li>; })}</ul>
+    <div className="vf-row">{list.length > 0 && <><Btn icon={Download} onClick={() => save("voltflow-wishlist.json", json(), "application/json")}>Export JSON</Btn>
+      <Btn icon={Download} onClick={() => save("voltflow-wishlist.csv", toCsv(list, prefs.includeEuFees), "text/csv;charset=utf-8")}>Export CSV</Btn>
+      <Btn onClick={async () => toast((await copyText(json())) ? "Wishlist JSON copied" : "Copying is blocked here")}>Copy JSON</Btn></>}
+      <label className="vf-btn"><Icon as={Upload} size={17} />Import JSON<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) read(f); }} /></label></div>
+  </Sheet>;
+}
+
+function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, onReset, onRefresh, onClose }) {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return <Sheet title="Settings" onClose={onClose}>
+    {!isInstalled() && <div className="vf-install"><b>Put Voltflow on your home screen</b>
+      {install ? <Btn icon={Download} className="main" onClick={install}>Install app</Btn> : <p>{ios ? "In Safari, tap Share, then Add to Home Screen." : "In your browser's menu, choose Install app or Add to Home screen."}</p>}</div>}
+    <Toggle on={prefs.externalImgMode} onChange={(v) => setPref({ externalImgMode: v })} label="Shop photos" hint="Loaded from the shops' image server. Off shows drawings only and uses less data." />
+    <Toggle on={prefs.vatMode === "duty"} onChange={(v) => setPref({ vatMode: v ? "duty" : "full" })} label={`Use the +€${UPLIFT_LOW.toFixed(2)} fee figure`} hint={`Charges VAT on the €3 duty only. Off uses the cautious +€${UPLIFT_HIGH.toFixed(2)}.`} />
+    <h4>Catalog</h4>
+    {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
+    <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
+    <h4>Your data</h4>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Removing the app deletes your data, so export the wishlist now and then.</p>
+  </Sheet>;
+}
+const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+/* ───────────── App ───────────── */
+export default function VoltFlow() {
+  const [prefs, setPrefs] = useState(DEFAULT_PREFS);
+  const [feed, setFeed] = useState([]);
+  const [wishlist, setWishlist] = useState([]);
+  const [seen, setSeen] = useState({ keys: [], dismissed: [], tags: [] });
+  const [active, setActive] = useState(0);
+  const [cardH, setCardH] = useState(0);
+  const [sheet, setSheet] = useState(null);            // {type, item?}
+  const [toastMsg, setToast] = useState(null);
+  const [storage, setStorage] = useState("loading");
+  const [catalog, setCatalog] = useState(null);
+  const [loadState, setLoadState] = useState("loading"); // loading | ready | failed
+  const [query, setQueryRaw] = useState("");
+  const [salt, setSalt] = useState(() => new Date().toDateString());
+  const [install, setInstall] = useState(null);
+
+  const scroller = useRef(null), mainRef = useRef(null);
+  const activeId = useRef(null), lastLoad = useRef(0);
+  const baseline = useRef({}), writable = useRef({}), touched = useRef(false), timers = useRef({}), pending = useRef({});
+  const latest = useRef({});
+
+  /* Feed derivation: the budget is enforced here for every card. */
+  const dismissed = useMemo(() => new Set(seen.dismissed), [seen.dismissed]);
+  const { visible, over, counts } = useMemo(() => {
+    const vis = [], ov = [], cnt = {}, q = words(query);
+    for (const it of feed) {
+      if (dismissed.has(it.id)) continue;
+      if (q.length) { const h = haystack(it); if (!q.every((w) => h.includes(w))) continue; }
+      const eff = effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode);
+      const fits = prefs.maxPrice === null || eff <= prefs.maxPrice;
+      if (fits) cnt[it.category] = (cnt[it.category] || 0) + 1;
+      if (prefs.selectedCategories.length && !prefs.selectedCategories.includes(it.category)) continue;
+      if (fits) vis.push(it); else ov.push(eff);
+    }
+    return { visible: vis, over: ov, counts: cnt };
+  }, [feed, dismissed, prefs, query]);
+  const savedById = useMemo(() => new Map(wishlist.map((w) => [w.id, w])), [wishlist]);
+  const raiseTo = useMemo(() => { if (!over.length) return null; const m = Math.min(...over); return PRESETS.find((p) => p >= m) || Math.ceil(m); }, [over]);
+  latest.current = { prefs, feed, seen, visible, active, wishlist, savedById, sheet, dismissed };
+
+  const toast = useCallback((msg, action) => setToast({ msg, action, id: Date.now() + Math.random() }), []);
+  useEffect(() => { if (!toastMsg) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); }, [toastMsg]);
+  const setPref = useCallback((p) => {
+    touched.current = true;
+    setPrefs((c) => ({ ...c, ...p }));
+  }, []);
+
+  /* Storage: load once, merge with anything done meanwhile, then save on change. */
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      const [p, w, s] = await Promise.all([loadKey(KEYS.prefs), loadKey(KEYS.wishlist), loadKey(KEYS.seen)]);
+      if (dead) return;
+      const vp = validatePrefs(p.value);
+      if (vp && !touched.current) setPrefs(vp);
+      const vw = (Array.isArray(w.value) ? w.value : []).map(validateSaved).filter(Boolean);
+      setWishlist((cur) => [...cur, ...vw.filter((x) => !cur.some((c) => c.id === x.id))]);
+      const sv = { keys: strings((s.value || {}).keys), dismissed: strings((s.value || {}).dismissed), tags: strings((s.value || {}).tags) };
+      baseline.current = { [KEYS.prefs]: JSON.stringify(vp || DEFAULT_PREFS), [KEYS.wishlist]: JSON.stringify(vw), [KEYS.seen]: JSON.stringify(sv) };
+      setSeen((cur) => ({ keys: [...new Set([...sv.keys, ...cur.keys])].slice(-MAX_SEEN), dismissed: [...new Set([...sv.dismissed, ...cur.dismissed])].slice(-MAX_SEEN), tags: [...sv.tags, ...cur.tags].slice(-60) }));
+      writable.current = { [KEYS.prefs]: p.ok, [KEYS.wishlist]: w.ok, [KEYS.seen]: s.ok };
+      setStorage(p.ok && w.ok && s.ok ? "ready" : "memory");
+    })();
+    return () => { dead = true; };
+  }, []);
+  const flush = useCallback((key) => {
+    clearTimeout(timers.current[key]);
+    if (!(key in pending.current)) return;
+    const v = pending.current[key]; delete pending.current[key];
+    saveKey(key, v).then((ok) => setStorage((s) => (ok ? (s === "error" ? "ready" : s) : "error")));
+  }, []);
+  const persist = useCallback((key, value) => {
+    const text = JSON.stringify(value);
+    if (!writable.current[key] || baseline.current[key] === text) return;   // nothing new to write
+    baseline.current[key] = text;
+    pending.current[key] = value;
+    clearTimeout(timers.current[key]);
+    timers.current[key] = setTimeout(() => flush(key), 500);
+  }, [flush]);
+  useEffect(() => persist(KEYS.prefs, prefs), [prefs, storage === "loading", persist]);
+  useEffect(() => persist(KEYS.wishlist, wishlist), [wishlist, storage === "loading", persist]);
+  useEffect(() => persist(KEYS.seen, seen), [seen, storage === "loading", persist]);
+  useEffect(() => { if (storage === "error") toast("Saving failed. Export your wishlist to keep a copy."); }, [storage, toast]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") Object.values(KEYS).forEach(flush); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => { document.removeEventListener("visibilitychange", onHide); Object.values(timers.current).forEach(clearTimeout); };
+  }, [flush]);
+
+  /* Scrolling */
+  useEffect(() => {
+    const el = scroller.current;
+    const measure = () => setCardH(el.clientHeight - 64);
+    measure();
+    if (typeof ResizeObserver === "undefined") { window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const setIndex = useCallback((i) => { const v = latest.current.visible; activeId.current = v[i] ? v[i].id : null; setActive(i); }, []);
+  const onScroll = useCallback(() => {
+    const el = scroller.current, h = el.clientHeight - 64;
+    if (h <= 0) return;
+    const i = Math.min(latest.current.visible.length, Math.max(0, Math.round(el.scrollTop / h)));
+    if (i !== latest.current.active) setIndex(i);
+  }, [setIndex]);
+  /* Keep the current card in place when the list changes around it. */
+  const order = visible.map((v) => v.id).join("|");
+  useLayoutEffect(() => {
+    if (!cardH) return;
+    let i = activeId.current ? visible.findIndex((v) => v.id === activeId.current) : -1;
+    if (i < 0) i = Math.min(latest.current.active, visible.length);
+    setIndex(i);
+    const el = scroller.current;
+    if (Math.abs(el.scrollTop - i * cardH) > 1) el.scrollTo({ top: i * cardH, behavior: "auto" });
+  }, [order, cardH, setIndex]);
+  const move = useCallback((d) => {
+    const el = scroller.current, h = el.clientHeight - 64;
+    const i = Math.min(latest.current.visible.length, Math.max(0, latest.current.active + d));
+    const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: i * h, behavior: calm ? "auto" : "smooth" });
+  }, []);
+
+  /* Actions */
+  const wish = useCallback((item) => {
+    const had = latest.current.savedById.get(item.id);
+    if (had) { setWishlist((w) => w.filter((x) => x.id !== item.id)); toast("Removed from wishlist", { label: "Undo", run: () => setWishlist((w) => (w.some((x) => x.id === had.id) ? w : [had, ...w])) }); }
+    else setWishlist((w) => [{ ...item, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
+  }, [toast]);
+  const skip = useCallback((item) => {
+    const tag = item.category + item.brand;
+    setSeen((s) => ({ ...s, dismissed: [...s.dismissed, item.id].slice(-MAX_SEEN), tags: [...s.tags, tag].slice(-60) }));
+    toast("Hidden. You'll see less like it.", { label: "Undo", run: () => { activeId.current = item.id; setSeen((s) => ({ ...s, dismissed: s.dismissed.filter((x) => x !== item.id), tags: s.tags.filter((x, i, a) => i !== a.lastIndexOf(tag)) })); } });
+  }, [toast]);
+  const share = useCallback(async (item) => toast((await copyText(item.url)) ? "Product link copied" : "Copying is blocked here. Open the shop link instead."), [toast]);
+  const preview = useCallback((item) => setSheet({ type: "preview", item }), []);
+  const cardActions = useMemo(() => ({ wish, skip, share, preview, move }), [wish, skip, share, preview, move]);
+  const setPhoto = async (item, file) => {
+    try { const photo = file ? await shrinkPhoto(file) : null; setWishlist((w) => w.map((x) => (x.id === item.id ? { ...x, photo } : x))); }
+    catch { toast("That image couldn't be opened."); }
+  };
+  const importJson = (text) => {
+    let raw; try { raw = JSON.parse(text); } catch { toast("That file isn't valid JSON."); return; }
+    const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.items) ? raw.items : null;
+    if (!arr) { toast("No wishlist found in that file."); return; }
+    const good = arr.map(validateSaved).filter(Boolean), have = new Set(latest.current.wishlist.map((w) => w.id));
+    const fresh = good.filter((g) => !have.has(g.id) && have.add(g.id));
+    setWishlist((w) => [...w, ...fresh]);
+    toast(`${fresh.length} added, ${good.length - fresh.length} already saved, ${arr.length - good.length} not valid`);
+  };
+
+  /* Catalog: read once at start, again when the app comes back after a few hours. */
+  const loadCatalog = useCallback(async (say) => {
+    lastLoad.current = Date.now();
+    try {
+      const c = await fetchCatalog();
+      setCatalog((old) => (old && old.generatedAt === c.generatedAt ? old : c));
+      setLoadState("ready");
+      if (c.saved) lastLoad.current = 0;   // came from the phone's copy: try again when back online
+      if (say) toast(c.saved ? `Offline. Showing prices from ${ago(c.generatedAt)}.` : `Up to date. Prices checked ${ago(c.generatedAt)}.`);
+    } catch { setLoadState((s) => (s === "ready" ? s : "failed")); lastLoad.current = 0; if (say) toast("Couldn't reach the catalog. Check your connection."); }
+  }, [toast]);
+  useEffect(() => {
+    loadCatalog();
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - lastLoad.current > CATALOG_RECHECK_MS) loadCatalog(); };
+    const online = () => { if (!lastLoad.current) loadCatalog(); };
+    document.addEventListener("visibilitychange", back); window.addEventListener("online", online);
+    return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("online", online); };
+  }, [loadCatalog]);
+  const hydrated = storage !== "loading";
+  useEffect(() => {
+    if (!catalog || !hydrated) return;
+    const { seen: s, wishlist: w } = latest.current;
+    const list = rank(catalog.items, s.keys, s.tags, w, salt), at = activeId.current ? list.findIndex((i) => i.id === activeId.current) : -1;
+    if (at > 0) list.unshift(list.splice(at, 1)[0]);   // a refresh never moves the card being read
+    setFeed(list);
+    /* Saved items pick up today's price but remember the one they were saved at. */
+    const now = new Map(catalog.items.map((i) => [i.id, i]));
+    setWishlist((list) => list.map((x) => { const n = now.get(x.id); return n ? { ...n, savedPrice: x.savedPrice, savedAt: x.savedAt, note: x.note, photo: x.photo } : x; }));
+  }, [catalog, hydrated, salt]);
+  const current = visible[active];
+  useEffect(() => {
+    if (!current) return;
+    const t = setTimeout(() => setSeen((s) => (s.keys.includes(current.id) ? s : { ...s, keys: [...s.keys, current.id].slice(-MAX_SEEN) })), 1500);
+    return () => clearTimeout(t);
+  }, [current && current.id]);
+  const jumpTop = () => { activeId.current = null; latest.current.active = 0; if (scroller.current) scroller.current.scrollTo({ top: 0, behavior: "auto" }); };
+  const setQuery = (q) => { jumpTop(); setQueryRaw(q); };
+  const shuffle = () => { jumpTop(); setSalt(String(Date.now())); setSheet(null); };
+  const findSimilar = (item) => {
+    setSheet(null);
+    const { prefs: p, feed: f } = latest.current;
+    const pool = f.filter((i) => !dismissed.has(i.id) && (p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice) && (!p.selectedCategories.length || p.selectedCategories.includes(i.category)));
+    const hits = similarTo(item, pool);
+    if (!hits.length) { toast("Nothing similar fits your budget and categories."); return; }
+    const ids = new Set(hits.map((h) => h.id)), here = activeId.current;
+    if (ids.has(here)) hits.splice(hits.findIndex((h) => h.id === here), 1);
+    ids.delete(here);
+    const rest = f.filter((i) => !ids.has(i.id)), at = rest.findIndex((i) => i.id === here) + 1;
+    setQueryRaw(""); setFeed([...rest.slice(0, at), ...hits, ...rest.slice(at)]);
+    toast(`${hits.length} similar ${hits.length === 1 ? "gadget is" : "gadgets are"} next in the feed`);
+  };
+
+  /* Installing, and Android's Back button closing a sheet instead of the app. */
+  useEffect(() => {
+    const on = (e) => { e.preventDefault(); setInstall(() => async () => { e.prompt(); await e.userChoice; setInstall(null); }); };
+    window.addEventListener("beforeinstallprompt", on);
+    if (navigator.storage && navigator.storage.persist && isInstalled()) navigator.storage.persist().catch(() => {});
+    return () => window.removeEventListener("beforeinstallprompt", on);
+  }, []);
+  const sheetOpen = !!sheet;
+  useEffect(() => {
+    if (!sheetOpen) return;
+    window.history.pushState({ sheet: true }, "");
+    const pop = () => setSheet(null);
+    window.addEventListener("popstate", pop);
+    return () => { window.removeEventListener("popstate", pop); if (window.history.state && window.history.state.sheet) window.history.back(); };
+  }, [sheetOpen]);
+
+  /* Keyboard */
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") { setSheet(null); return; }
+      if (latest.current.sheet || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target, tag = t && t.tagName;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+      const item = latest.current.visible[latest.current.active];
+      if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); move(1); }
+      else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); move(-1); }
+      else if ((e.key === "w" || e.key === "l") && item && !e.repeat) wish(item);
+      else if ((e.key === "Enter" || e.key === " ") && item && tag !== "BUTTON" && tag !== "A") { e.preventDefault(); setSheet({ type: "preview", item }); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [move, wish]);
+  useEffect(() => { if (mainRef.current) mainRef.current.inert = !!sheet; }, [sheet]);
+
+  const close = () => setSheet(null);
+  const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
+  const stale = catalog && daysOld(catalog.generatedAt) > STALE_DAYS;
+  return <div className="vf-root">
+    <style>{CSS}</style>
+    <div ref={mainRef}>
+      <div className="vf-top">
+        <h1><Icon as={Zap} size={20} /><span>VOLTFLOW</span></h1>
+        <button type="button" className="vf-pill" onClick={() => setSheet({ type: "budget" })} aria-label="Budget control"><Icon as={Sliders} size={17} /><span><b>{prefs.maxPrice === null ? "Any price" : `Max ${cap(prefs.maxPrice)}`}</b><small>{prefs.includeEuFees ? "landed in Italy" : "base price only"}</small></span></button>
+        <button type="button" className="vf-icon wide" aria-label={`Categories: ${catText}`} onClick={() => setSheet({ type: "filter" })}><Icon as={Filter} /><span>{catText}</span>{prefs.selectedCategories.length > 0 && <em>{prefs.selectedCategories.length}</em>}</button>
+        <button type="button" className="vf-icon" aria-label={`Wishlist, ${wishlist.length} saved`} onClick={() => setSheet({ type: "wishlist" })}><Icon as={Heart} />{wishlist.length > 0 && <em>{wishlist.length}</em>}</button>
+        <button type="button" className="vf-icon" aria-label="Settings" onClick={() => setSheet({ type: "settings" })}><Icon as={Settings} /></button>
+      </div>
+      <div className="vf-strip">
+        {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
+        {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
+        {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{visible.length.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
+        {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget hidden<b>Raise to {cap(raiseTo)}</b></button>}
+      </div>
+      <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
+        <div className="vf-inner">
+          {visible.map((item, i) => Math.abs(i - active) <= 2
+            ? <Card key={item.id} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} />
+            : <div key={item.id} className="vf-card" aria-hidden="true" />)}
+          <section className="vf-card vf-end">
+            {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
+              : <div><Icon as={visible.length ? Check : Info} size={34} />
+              <h2>{visible.length ? "You've seen everything that fits" : "Nothing fits these settings"}</h2>
+              <p>{over.length ? `${over.length} more ${over.length === 1 ? "costs" : "cost"} above your limit.` : visible.length ? "New gadgets arrive with the daily update." : "Try another search or more categories."}</p>
+              <div className="vf-row">
+                {over.length > 0 && <Btn className="main" onClick={() => setPref({ maxPrice: raiseTo })}>Raise budget to {cap(raiseTo)}</Btn>}
+                {visible.length > 0 && <Btn icon={Shuffle} onClick={shuffle}>Shuffle and restart</Btn>}
+                {query && <Btn onClick={() => setQuery("")}>Clear search</Btn>}
+                {prefs.selectedCategories.length > 0 && <Btn onClick={() => setPref({ selectedCategories: [] })}>Show all categories</Btn>}
+              </div></div>}
+          </section>
+        </div>
+      </div>
+    </div>
+    {sheet && sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
+      onSimilar={findSimilar} />}
+    {sheet && sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
+    {sheet && sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={visible.length} onClose={close} />}
+    {sheet && sheet.type === "wishlist" && <WishSheet list={wishlist} prefs={prefs} onClose={close} onOpen={preview} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} />}
+    {sheet && sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
+  </div>;
+}
+
+const CSS = `
+.vf-root{--bg:#0b0e12;--panel:#12171d;--line:#2a333c;--ink:#e8eef3;--mut:#9aa7b3;--grn:#34d399;--amb:#f59e0b;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+ --h:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));position:fixed;inset:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);overflow:hidden;background:var(--bg);color:var(--ink);color-scheme:dark;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.vf-root *{box-sizing:border-box;min-width:0}
+.vf-root h1,.vf-root h2,.vf-root h3,.vf-root h4,.vf-root p,.vf-root ul{margin:0;padding:0}
+.vf-root button,.vf-root input,.vf-root textarea{font:inherit;color:inherit}
+.vf-root button{cursor:pointer}.vf-root button:disabled{cursor:default;opacity:.5}
+.vf-root a{color:var(--grn)}
+.vf-root :focus-visible{outline:2px solid var(--grn);outline-offset:2px}
+.vf-feed:focus-visible,.vf-sheet:focus-visible{outline:none!important}
+.vf-feed{position:absolute;inset:0;height:100%;overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;scroll-padding-top:64px;overflow-anchor:none;scrollbar-width:none;padding-top:64px}
+.vf-feed::-webkit-scrollbar{display:none}
+.vf-inner{position:relative}
+.vf-card{position:relative;height:calc(100vh - 64px);height:calc(var(--h) - 64px);scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;display:flex;flex-direction:column;border-bottom:1px solid var(--line);background:var(--bg)}
+.vf-stage{position:relative;height:54%;flex:none;padding:56px 16px 8px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line);
+ background:linear-gradient(#ffffff09 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,#ffffff09 1px,transparent 1px) 0 0/28px 28px,#0e1318}
+.vf-glow{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 55%,#34d39930,transparent 58%)}
+.vf-svg,.vf-photo{position:relative;width:100%;height:100%;display:block}.vf-photo{object-fit:contain}.vf-photo.shop{width:auto;max-width:100%;border-radius:12px;background:#fff}.vf-stage .vf-photo.shop{height:auto;max-height:64%;margin:88px auto 12px}.vf-pv .shop,.vf-thumb .shop{margin:0 auto}.vf-photo.wait{position:absolute;opacity:0;pointer-events:none}
+.vf-stage .vf-svg{max-width:760px}
+.vf-info{flex:1;padding:14px 84px 14px 16px;background:linear-gradient(#151b21,#0d1115);overflow:hidden;display:flex;justify-content:center}
+.vf-col{width:100%;max-width:760px;display:flex;flex-direction:column;gap:8px}
+.vf-badges{display:flex;flex-wrap:wrap;gap:6px}
+.vf-badge{font:600 12px/1 var(--mono);padding:5px 8px;border-radius:4px;border:1px solid transparent}
+.vf-badge.ok{background:#34d399;color:#04251a}.vf-badge.ok.ghost{background:none;color:var(--grn);border-color:#34d39966}
+.vf-badge.warn{background:var(--amb);color:#291a02}.vf-badge.dim{border-color:#4a5661;color:#c0cad3}.vf-badge.live{border-color:var(--amb);color:var(--amb)}
+.vf-info h2{font-size:clamp(19px,2.6vh + 4px,28px);line-height:1.15;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+.vf-hook{color:#c5ced6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;flex:none}
+.vf-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:58px;overflow:hidden}
+.vf-chips span{font:12px/1.2 var(--mono);padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#0b0e12;color:#cfd8df}
+.vf-price{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:auto}
+.vf-price strong{font:700 28px/1 var(--mono);color:var(--grn);letter-spacing:-.02em}
+.vf-land{color:var(--amb);font:600 13px/1.3 var(--mono)}.vf-sub{color:var(--mut);font-size:13px}
+.vf-shop{display:inline-flex;align-items:center;gap:7px;min-height:32px;align-self:flex-start;max-width:100%;font-weight:600;text-decoration:none}
+.vf-shop:hover{text-decoration:underline}.vf-shop small{color:var(--mut);font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vf-rail{position:absolute;right:max(10px,calc(50% - 480px));bottom:14px;display:flex;flex-direction:column;gap:6px;align-items:center;z-index:2}
+.vf-rail>button{width:58px;height:58px;border-radius:12px;border:1px solid var(--line);background:#12171dee;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.vf-rail small{font-size:12px;line-height:1;color:#c0cad3}.vf-rail button:hover:not(:disabled){border-color:#5a6772}
+.vf-rail .saved{color:#fb7185;border-color:#fb718588}.vf-rail .saved svg{animation:vf-pop .35s ease-out}
+.vf-nav{display:none;flex-direction:column;gap:4px}.vf-nav button{width:58px;height:34px;border-radius:8px;border:1px solid var(--line);background:#12171dee;display:grid;place-items:center}
+@media (hover:hover) and (min-height:640px){.vf-nav{display:flex}}
+.vf-top{position:absolute;inset:0 0 auto;height:64px;z-index:5;display:flex;align-items:center;gap:8px;padding:0 12px;background:#0b0e12;border-bottom:1px solid var(--line)}
+.vf-top h1{display:flex;align-items:center;gap:6px;font:800 17px/1 var(--mono);color:var(--grn);margin-right:auto}.vf-top h1 span{color:var(--ink)}
+.vf-pill{display:flex;align-items:center;gap:9px;height:46px;padding:0 14px;border-radius:23px;border:1px solid #34d39977;background:#0f2a22;text-align:left}
+.vf-pill b{display:block;font:700 14px/1.15 var(--mono);white-space:nowrap}.vf-pill small{display:block;font-size:12px;line-height:1.2;color:#a9d8c5;white-space:nowrap}
+.vf-icon{position:relative;flex:none;min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.vf-icon em{position:absolute;top:-5px;right:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--grn);color:#04251a;font:700 12px/19px var(--mono);text-align:center}
+.vf-icon span{display:none}
+.vf-strip{position:absolute;top:72px;left:12px;right:12px;z-index:4;display:flex;flex-wrap:wrap;justify-content:center;gap:6px;pointer-events:none}.vf-strip>*{pointer-events:auto}
+.vf-status,.vf-over{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 12px;border-radius:18px;border:1px solid var(--line);background:#12171df2;font-size:13px;line-height:1.25}
+.vf-status.live{border-color:#f59e0b88;color:#fbc566}.vf-status.ok{color:var(--grn)}
+.vf-over b{color:var(--grn)}
+.vf-strip .vf-btn{min-height:36px;padding:0 13px;font-size:13px;border-radius:18px}
+.vf-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 15px;border-radius:9px;border:1px solid #3a454f;background:#1a2128;font-weight:600;text-decoration:none!important;color:var(--ink)!important;cursor:pointer;position:relative}
+.vf-btn:hover:not(:disabled){background:#232c35}.vf-btn.main{background:var(--grn);border-color:var(--grn);color:#04251a!important}.vf-btn.main:hover:not(:disabled){background:#5be0b0}.vf-btn.amber{border-color:var(--amb);color:#fbc566!important}
+.vf-btn input[type=file]{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.vf-btn:focus-within{outline:2px solid var(--grn);outline-offset:2px}
+.vf-row{display:flex;flex-wrap:wrap;gap:8px}
+.vf-end{align-items:center;justify-content:center;text-align:center;padding:60px 24px 24px;background:linear-gradient(#ffffff07 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,#ffffff07 1px,transparent 1px) 0 0/28px 28px,#0b0e12}
+.vf-end>div{display:grid;gap:12px;justify-items:center;max-width:460px;color:var(--mut)}.vf-end h2{color:var(--ink);font-size:26px;line-height:1.15}.vf-end svg{color:var(--grn)}.vf-end .vf-btn.main svg{color:inherit}.vf-end .vf-row{justify-content:center;margin-top:6px}
+.vf-back{position:absolute;inset:0;z-index:20;background:#05070acc;display:flex;align-items:flex-end;justify-content:center;animation:vf-fade .18s}
+.vf-sheet{width:100%;max-width:760px;max-height:90%;display:flex;flex-direction:column;background:var(--panel);border:1px solid #36414b;border-bottom:0;border-radius:18px 18px 0 0;animation:vf-up .26s cubic-bezier(.2,.8,.3,1)}
+.vf-sheet header{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 20px;border-bottom:1px solid var(--line)}.vf-sheet header h2{font-size:19px}
+.vf-body{overflow-y:auto;overscroll-behavior:contain;padding:18px 20px 28px;display:flex;flex-direction:column;gap:14px}.vf-body>*{flex:none}
+.vf-body h4{font-size:15px;margin-top:8px}.vf-title{font-size:23px;line-height:1.15}
+.vf-pv{position:relative;height:min(260px,34vh);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0e1318;padding:8px}
+.vf-body table{width:100%;border-collapse:collapse;font-size:14px}.vf-body th,.vf-body td{padding:9px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}.vf-body th{font-weight:400;color:var(--mut);width:42%;padding-right:12px}.vf-body td{font-family:var(--mono);overflow-wrap:anywhere}
+.vf-body th small{display:block;font-size:12px;opacity:.9}.vf-body .num td{text-align:right}.vf-body .num th{width:60%}.vf-body .sum th,.vf-body .sum td{color:var(--ink);font-weight:700}
+.vf-fine{font-size:13px;color:var(--mut)}.vf-src{font-size:14px;color:#c5ced6;overflow-wrap:anywhere}
+.vf-pros{list-style:none;display:grid;gap:8px}.vf-pros li{display:flex;gap:9px}.vf-pros svg{flex:none;margin-top:3px;color:var(--grn)}.vf-pros .con svg{color:var(--amb)}
+.vf-field{display:flex;align-items:center;justify-content:space-between;gap:14px;font-weight:600}.vf-field span{display:flex;align-items:center;gap:6px;border:1px solid #3a454f;border-radius:9px;background:#0b0e12;padding:0 12px}.vf-field i{font:600 20px var(--mono);color:var(--grn)}
+.vf-field input{width:92px;height:48px;border:0;background:none;outline:none!important;font:700 20px var(--mono)}.vf-field span:focus-within{outline:2px solid var(--grn)}
+.vf-range{width:100%;height:32px;accent-color:var(--grn);margin:0}.vf-ends{display:flex;justify-content:space-between;font:12px var(--mono);color:var(--mut);margin-top:-12px}
+.vf-pick{display:flex;flex-wrap:wrap;gap:8px}.vf-pick button{min-width:52px;min-height:44px;padding:0 13px;border-radius:9px;border:1px solid #3a454f;background:#1a2128;font:600 14px var(--mono)}
+.vf-pick [aria-pressed=true],.vf-cats [aria-pressed=true]{background:#0f3a2c;border-color:var(--grn);color:#a7f3d6}
+.vf-toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;padding:12px 0;border:0;border-top:1px solid var(--line);background:none;text-align:left}.vf-toggle b,.vf-toggle small{display:block}.vf-toggle small{color:var(--mut);font-size:13px}
+.vf-toggle i{flex:none;width:48px;height:28px;border-radius:14px;background:#3a454f;position:relative;transition:background .15s}.vf-toggle i:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .15s}.vf-toggle i.on{background:#12936a}.vf-toggle i.on:after{transform:translateX(20px)}
+.vf-find{display:flex;align-items:center;gap:10px;padding:0 14px;border:1px solid #3a454f;border-radius:10px;background:#0b0e12}.vf-find:focus-within{outline:2px solid var(--grn)}.vf-find input{flex:1;height:50px;border:0;background:none;outline:none!important;font-size:16px}
+.vf-install{display:grid;gap:10px;padding:14px 16px;border-radius:10px;background:#0f2a22}.vf-install .vf-btn{justify-self:start}.vf-wish .vf-down{color:var(--grn);font-size:13px}.vf-wish .vf-up{color:var(--amb);font-size:13px}
+.vf-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.vf-cats button{display:flex;align-items:center;gap:9px;min-height:52px;padding:0 13px;border-radius:10px;border:1px solid #3a454f;background:#1a2128;font-weight:600;text-align:left}.vf-cats small{margin-left:auto;font:12px var(--mono);opacity:.8}
+.vf-sum{display:flex;flex-wrap:wrap;gap:10px 32px}.vf-sum small{display:block;color:var(--mut);font-size:13px}.vf-sum strong{font:700 23px var(--mono);color:var(--grn)}.vf-sum .amb{color:var(--amb)}
+.vf-empty{color:var(--mut);padding:20px 0}
+.vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
+.vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
+.vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
+.vf-toast{position:absolute;left:0;right:0;bottom:18px;z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}.vf-toast>div{pointer-events:auto;display:flex;align-items:center;gap:14px;padding:11px 16px;border-radius:10px;background:#e8eef3;color:#12171d;font-weight:600;font-size:14px;animation:vf-up .2s}.vf-toast button{border:0;background:none;color:#086b4b;font-weight:800;min-height:28px}
+@keyframes vf-pop{0%{transform:scale(.6)}60%{transform:scale(1.3)}}@keyframes vf-fade{from{opacity:0}}@keyframes vf-up{from{transform:translateY(40px);opacity:0}}
+@media (min-width:640px){.vf-icon.wide{padding:0 14px}.vf-icon.wide span{display:inline;font-weight:600;font-size:14px}.vf-top{padding:0 20px;gap:10px}}
+@media (max-width:460px){.vf-top h1 span{display:none}}
+@media (min-width:1040px){.vf-info{padding-right:16px}}
+@media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:50px;width:52px}.vf-info{padding-top:10px}.vf-col{gap:6px}}
+@media (max-height:500px){.vf-chips,.vf-hook{display:none}.vf-rail small{display:none}.vf-rail>button{height:40px}}
+@media (prefers-reduced-motion:reduce){.vf-root *{animation:none!important;transition:none!important}.vf-feed{scroll-behavior:auto}}
+`;

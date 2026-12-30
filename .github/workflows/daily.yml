@@ -1,0 +1,41 @@
+name: Update catalog and publish
+on:
+  schedule:
+    - cron: "23 3 * * *" # every day, 03:23 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions: {}
+concurrency: { group: voltflow, cancel-in-progress: false }
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main }
+      - name: Read shop feeds
+        if: github.event_name != 'push'
+        run: node scripts/update-catalog.mjs
+      - name: Save the catalog
+        if: github.event_name != 'push'
+        run: |
+          git add public/catalog.json
+          git diff --cached --quiet && exit 0
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Daily catalog update"
+          git push
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: public }
+
+  publish:
+    needs: update
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

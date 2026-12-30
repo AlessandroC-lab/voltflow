@@ -1,0 +1,174 @@
+// Builds public/catalog.json from shops' public product feeds. No AI, no keys, no packages: Node 20+ only.
+// Shop text is treated as data: tags are stripped here and the app renders it as plain text.
+import fs from "node:fs";
+
+const OUT = new URL("../public/catalog.json", import.meta.url);
+const SHOPS = [
+  { host: "melopero.com", name: "Melopero", origin: "eu_stock" },
+  { host: "www.elektor.com", name: "Elektor", origin: "eu_stock" },
+  { host: "soldered.com", name: "Soldered", origin: "eu_stock" },
+  { host: "shop.pimoroni.com", name: "Pimoroni", origin: "non_eu" },
+  { host: "shop.m5stack.com", name: "M5Stack", origin: "non_eu", brand: "M5Stack" },
+  { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
+  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true },
+  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true },
+];
+const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 90;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function get(url) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { "User-Agent": "voltflow-catalog/1.0 (daily personal catalog)" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r;
+    } catch (e) { if (i >= 2) throw e; await sleep(4000 * (i + 1)); }
+  }
+}
+
+const clean = (h) => String(h || "").replace(/<(script|style|video)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|div|tr|td)>|<br[^>]*>/gi, " \n ").replace(/<[^>]*>/g, " ")
+  .replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&quot;|&#34;/g, '"').replace(/&#39;|&rsquo;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&deg;/g, "°").replace(/&[a-z]+;|&#\d+;/gi, " ").replace(/[ \t]+/g, " ");
+const clip = (s, n) => { s = s.replace(/\s+/g, " ").trim(); if (s.length <= n) return s; const c = s.slice(0, n - 1); const i = c.lastIndexOf(" "); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[\s,;:.–-]+$/, "") + "…"; };
+const uniq = (a) => [...new Set(a)];
+
+// Parts, spares, print and services: never interesting on their own.
+const SKIP = /\b(e-?books?|\(pdf\)|magazine|speciale?\b|edition 20\d\d|course|corso|libro|book|gift ?card|bundle deal|t-?shirt|hoodie|sticker|stickers|mug|poster|bobina|filament|screws?|viti|standoffs?|spacers?|distanziali|heat ?sinks?|dissipatore|ventola|cooling fan|\bfan\b|eartips?|ear ?tips|ear ?pads?|earpads|earphone case|carrying case|storage (case|bag)|\bcase\b|custodia|enclosure|contenitore|cover|cavo|cables?|\bcord\b|wires?|jumpers?|alimentatore|power supply|adapter plate|microsd|micro sd|\bssd\b|nvme|sd card|memory card|schede? di memoria|batter(y|ies|ia)|lipo|holder|bracket|mount(ing)?|stand\b|staffa|supporto|strap|lanyard|spare|replacement|ricambio|connector pack|header pack|pin headers?|resistors?|capacitors?|condensator|solder wire|pre-?owned|refurbished|b-?stock|test product|warranty|shipping|membership|subscription|headphone stand|lenovo|monitor arm|\bhdmi (cable|adapter)|splitter|extension|keycaps?|switch(es)? pack|magnets?|glue|tape|tube|smart (plug|relay|switch|bulb)|level converter|level shifter|usb stick|praxiskurs|breadboard|prototyping|proto(board|shield)?|blank pcb|bare board|terminal block|motore?r? wheel|wheels?|ruote|treppiede|tripod|lens|obiettivo|programmer|chip programmato|retroilluminazione|tuning nozzle|earhooks?)\b/i;
+const SKIP_KEEP = /\b(cardputer|e-?paper|e-?ink|synth|keypad|macro ?pad|soldering iron|sdr|expansion board|development|dev kit|dongle)\b/i;
+
+const RULES = [
+  ["lora_rf", /\b(lora|lorawan|meshtastic|meshcore|sx12\d\d|\bsdr\b|rtl-sdr|hackrf|rfid|nfc|zigbee|thread border|z-wave|sub-?ghz|cc1101|nrf24|nrf52\w*|antenna|uwb|t-?beam|t-?echo|t-?deck|t-?lora|t-?embed cc|flipper)\b/i],
+  ["displays_hid", /\b(e-?paper|e-?ink|inky|inkplate|badger|badgeware|tufty|blinky|presto|amoled|macro ?pad|keybow|keypad|keyboard|touch ?screen|display|lcd|oled|led matrix|unicorn|t-?display|hyperpixel|epaper|trackball|joystick|encoder|knob|dial\b)\b/i],
+  ["tools_robotics", /\b(solder(ing)? (iron|station)|saldat|thermal|termocamera|camera|multimeter|oscilloscope|logic analy[sz]er|robot\w*|servo|motor|yukon|inventor|sensor\w*|sensore|breakout|imu|time.of.flight|tof|lidar|radar|gnss|gps|bme\d+|mlx\d+|vision|bench power|tweezers|screwdriver|3d scanner|plotter|laser)\b/i],
+  ["arduino_pico", /\b(arduino|rp2040|rp2350|pico\b|feather|teensy|qt ?py|trinket|micro:?bit|stm32|servo 2040|circuitpython|micropython|raspberry pi)\b/i],
+  ["esp32", /\b(esp32\S*|esp8266|esp-?\d\d|m5\w*|xiao|atoms?3?\w*|stamp\S*|nula|wroom)\b/i],
+  ["audio", /\b(audio|iem|earphones?|in-ear|headphones?|dac|amplifier|amp\b|speaker|synth\w*|midi|i2s|microphone|sound)\b/i],
+];
+function categorise(title, tags, type, shop) {
+  if (shop.audio) return /\b(iems?|in-?ear|earphones?|earbuds?|monitors?|headphones?|dac|amp|amplifier|dongle|player|dap|driver|bluetooth)\b/i.test(`${title} ${type} ${tags}`) ? "audio" : null;
+  if (/\b(audio|dac|speaker|synth\w*|midi|headphones?|microphone|amplifier)\b/i.test(title) && !/thermocouple|load.cell|terminal|jack\b|sensor|strain|expander|programming dac|i2c dac|MCP47/i.test(title)) return "audio";
+  for (const [c, re] of RULES) if (re.test(title)) return shop.name === "M5Stack" && c === "tools_robotics" && /\b(core|stick|atom|dial|paper)/i.test(title) ? "esp32" : c;
+  for (const [c, re] of RULES) if (re.test(`${type} ${tags}`)) return c;
+  return null;
+}
+function variantFor(cat, t) {
+  if (/\b(dial|knob|rotary|encoder)\b/i.test(t)) return "dial_hmi";
+  return { lora_rf: "lora_node", audio: "iem_audio", displays_hid: "display_epaper", tools_robotics: "tool_module", arduino_pico: "board_usb", esp32: "board_compact" }[cat];
+}
+
+const CHIP = /\b(ESP32[- ]?(?:S3R?8?|S2|C[3-6]|C61|H2|P4)|ESP32(?:-PICO\S*)?|ESP8266|RP2350[AB]?|RP2040|nRF5\d{4}|STM32[A-Z]\w+|SAMD\d+|ATmega\w+|RA4M1|CC1101|SX12\d\d|LR11\d\d|PN532|ST25R\d+|MFRC522|RTL2832U|MLX90640|MLX90641|VL53L\d\w*|BME\d{3}|BMP\d{3}|BNO0\d\d|ICM-?\d+|LSM6\w+|SCD4\d|SGP\d\d|PCM510\d\w?|MAX98357\w?|ES9\d{3}\w*|CS43\d{3}|AK44\d\d\w*|CS46L41|IMX\d{3}|OV\d{4}|HX\d{4}|ZED-F9P|CM[0-5]\b|TMC\d{4}|DRV\d{4}\w?)/gi;
+function specs(cat, title, body, type) {
+  const all = title + " \n " + body;
+  const norm = (s) => s.toUpperCase().replace(/^NRF/, "nRF").replace(/ESP32 ?-?(S|C|H|P)/, "ESP32-$1").replace("ATMEGA", "ATmega");
+  const inTitle = uniq((title.match(CHIP) || []).map(norm)), chips = uniq([...inTitle, ...(body.slice(0, 2500).match(CHIP) || []).map(norm)]);
+  let chip = (inTitle.length ? inTitle : chips).slice(0, 2).join(" + ");
+  if (cat === "audio" && !chips.length) {
+    const d = all.match(/\b\d+ ?DD ?\+ ?\d+ ?(?:BA|EST|PZT|Planar|BC)(?: ?\+ ?\d+ ?\w{2,6})?\b/i) || all.match(/\b\d{1,2}(?:\.\d)? ?mm\b[^.\n]{0,30}?\b(?:dynamic|planar|driver)\b(?: driver)?/i) || all.match(/\b(?:planar magnetic|balanced armature|electrostatic|dynamic) drivers?\b/i);
+    chip = d ? d[0] : "";
+  } else if (cat === "audio") chip = chips.slice(0, 1).join("");
+  const con = [];
+  const add = (re, l) => re.test(all) && con.push(l);
+  add(/\bwi-?fi ?6\b/i, "Wi-Fi 6"); if (!con.length) add(/\bwi-?fi\b|802\.11/i, "Wi-Fi");
+  add(/\bbluetooth\b|\bBLE\b/i, "Bluetooth"); add(/\blora(wan)?\b/i, "LoRa"); add(/\bzigbee\b/i, "Zigbee"); add(/\bmatter\b/, "Matter"); add(/\bNFC\b|\bRFID\b/i, "NFC/RFID"); add(/\bGNSS\b|\bGPS\b/i, "GNSS"); add(/ethernet|\bRJ45\b/i, "Ethernet"); add(/\bCAN ?(bus|FD)\b/i, "CAN");
+  add(/\btype-?c\b|usb-?c\b/i, "USB-C"); if (cat === "audio") { add(/\b3\.5 ?mm\b/i, "3.5 mm"); add(/\b4\.4 ?mm\b/i, "4.4 mm"); add(/0\.78 ?mm/i, "0.78 mm 2-pin"); add(/\bMMCX\b/i, "MMCX"); }
+  add(/\bI2C\b|I²C|Qw\/ST|STEMMA|Qwiic|Grove/i, "I2C"); if (con.length < 4) add(/\bSPI\b/, "SPI"); if (con.length < 4) add(/\bUART\b/, "UART");
+  const io = [];
+  const m1 = all.match(/(\d{1,2}(?:\.\d{1,2})?) ?(?:-?inch(?:es)?|["”″]|''| pollici)/i); if (m1 && +m1[1] < 14 && +m1[1] > 0.3 && /display|screen|lcd|oled|paper|ink|touch/i.test(all) && cat !== "audio") io.push(`${m1[1]}" ${/e-?paper|e-?ink/i.test(all) ? "e-paper" : /amoled/i.test(all) ? "AMOLED" : /oled/i.test(title) ? "OLED" : "display"}`);
+  const fl = all.match(/(\d{1,3}) ?MB (?:of |QSPI |SPI )?flash/i), ps = all.match(/(\d{1,2}) ?MB (?:of |octal |OPI )?PSRAM/i); if (fl) io.push(fl[1] + " MB flash"); if (ps) io.push(ps[1] + " MB PSRAM");
+  if (cat === "audio") { const z = all.match(/(\d{1,3}(?:\.\d)?) ?(?:Ω|ohms?)/i); if (z) io.push(z[1] + " ohm"); const s = all.match(/(\d{2,3}(?:\.\d)?) ?dB(?:\/(?:mW|V\w*))?/i); if (s && +s[1] > 80) io.push(s[0].replace(/\s+/g, " ")); const mw = cat === "audio" && /dac|amp|dongle/i.test(title) && all.match(/(\d{2,4}) ?mW\b/); if (mw) io.push("up to " + mw[1] + " mW"); }
+  const keys = title.match(/(\d{1,2})[- ]?keys?\b/i); if (keys) io.push(keys[1] + " keys");
+  let pw = ""; const mah = all.match(/(\d{3,5}) ?mAh/i), v = all.match(/(\d{1,2}(?:\.\d)?) ?V? ?(?:-|–|~|to) ?(\d{1,2}(?:\.\d)?) ?V\b/);
+  if (mah) pw = mah[1] + " mAh battery"; else if (v && +v[1] < +v[2]) pw = `${v[1]}–${v[2]} V`; else if (/\btype-?c\b|usb-?c\b/i.test(all) && cat !== "audio") pw = "USB-C"; else if (/\b3\.3 ?V\b/.test(all)) pw = "3.3 V"; else if (cat === "audio" && /dongle|portable dac|usb dac/i.test(title)) pw = "USB powered";
+  return { chipOrDriver: clip(chip || "—", 40), connectivity: con.slice(0, 4).join(", ") || "—", ioOrFeature: io.slice(0, 3).join(", ") || "—", power: pw || "—" };
+}
+function hook(title, body) {
+  for (const l of body.split(/\n|(?<=[.!?])\s+(?=[A-Z])/).map((x) => x.replace(/\s+/g, " ").trim())) {
+    if (l.length < 38 || /^(please|note|you may|the compatible|frequency|plug|product name|impedance|sensitivity|the (lid|quantities)|replaceable|case\b|aluminum case|\w+(?: \w+){0,2}:|warning|attention|includes?|package|pre-?order|coupon|shipping|in stock|description|the shipment|this product|click|buy|save|\W)/i.test(l) || /https?:|@|\bwww\.|coupon|discount|discontinu/i.test(l)) continue;
+    if (l.toLowerCase().startsWith(title.toLowerCase().slice(0, 40)) && l.length < title.length + 15) continue;
+    return clip(l, 110);
+  }
+  return "";
+}
+
+// Some shops list themselves as the vendor, so a known maker named in the title wins.
+const MAKERS = /\b(Adafruit|SparkFun|Waveshare|Pololu|Seeed|DFRobot|Raspberry Pi|Arduino|Pimoroni|Kitronik|M5Stack|LILYGO|Sipeed|Soldered|FiiO|Moondrop|Elektor)\b/i;
+function brandOf(title, vendor, shop) {
+  if (vendor && !vendor.toLowerCase().startsWith(shop.name.toLowerCase())) return clip(vendor, 30);
+  const m = title.match(MAKERS);
+  return m && !new RegExp("(per|for|to|compatib\\w+) (il |la |the )?" + m[0], "i").test(title) ? m[0] : shop.name;
+}
+
+function convert(p, shop, fx) {
+  const v = (p.variants || []).filter((x) => x.available && +x.price > 0).sort((a, b) => a.price - b.price)[0];
+  const title = clean(p.title).replace(/'{2,}/g, '"').replace(/^pre[- ]?sale\s+/i, "").replace(/\s+/g, " ").replace(/®|™/g, "").trim(), tags = [].concat(p.tags || []).join(" "), type = clean(p.product_type).trim();
+  if (!v || !title || (SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
+  if (/\b(915|433|470) ?mhz/i.test(title) && !/868/.test(title)) return null; // wrong radio band for a European default
+  const price = Math.round((+v.price / fx) * 100) / 100;
+  if (price < MIN_EUR || price > MAX_EUR) return null;
+  const category = categorise(title, tags, type, shop); if (!category) return null;
+  const body = clean(p.body_html), was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
+  const several = new Set(p.variants.map((x) => x.price)).size > 1;
+  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
+  const cav = [];
+  if (category === "lora_rf" && /lora|433|868|915/i.test(title + body)) cav.push("Choose the 868 MHz version for Europe.");
+  if (/battery (is )?not included|no battery|without battery/i.test(body)) cav.push("Battery not included.");
+  if (/without headers|headers? not soldered|unsoldered|soldering (is )?required/i.test(body)) cav.push("Some soldering needed.");
+  if (several) cav.push("Price is for the cheapest version in stock.");
+  if (shop.origin === "non_eu") cav.push(`Ships from outside the EU, so delivery can be slow${price <= 150 ? " and import fees apply" : " and normal tariffs apply"}.`);
+  if (!cav.length) cav.push("Check shipping cost to Italy before ordering.");
+  const sp = specs(category, title, body, type), cur = shop.currency, src = (p.images || [])[0], img = src && /^https:\/\/cdn\.shopify\.com\//.test(src.src) ? src.src + (src.src.includes("?") ? "&" : "?") + "width=720" : null;
+  return {
+    id: shop.host.replace(/^www\.|^shop\./, "").split(".")[0] + "-" + p.id, name: clip(title, 100), brand: shop.brand || brandOf(title, clean(p.vendor).replace(/®|™/g, "").trim(), shop), mpn: v.sku ? clip(String(v.sku), 40) : null,
+    category, priceEur: price, priceNote: cur === "EUR" ? "Shop price; shipping extra" : `Converted from ${v.price} ${cur} at the ECB rate; shipping extra`,
+    originZone: shop.origin, merchant: shop.name, url: `https://${shop.host}/products/${encodeURIComponent(p.handle)}`, imageUrl: img, hook: hook(title, body) || clip([sp.chipOrDriver, sp.connectivity, sp.ioOrFeature].filter((x) => x !== "—").join(", ") || "See the shop page for details.", 110),
+    specs: sp, pros, caveat: clip(cav.slice(0, 3).join(" "), 190), svgVariant: variantFor(category, title),
+  };
+}
+
+async function readShop(shop, rates) {
+  /* country=IT asks for the price an Italian visitor sees. A shop's stated currency can be wrong, so it is
+     read from a product page and that product's price must equal the feed's, or the shop is skipped. */
+  const raw = [];
+  for (let page = 1; page <= 14; page++) {
+    const { products } = await (await get(`https://${shop.host}/products.json?limit=250&country=IT&page=${page}`)).json();
+    if (!Array.isArray(products)) throw new Error("unexpected feed");
+    raw.push(...products); if (products.length < 250) break;
+    await sleep(1500);
+  }
+  const probe = raw.find((p) => p.variants && p.variants.length && +p.variants[0].price > 0);
+  if (!probe) throw new Error("empty feed");
+  const { product } = await (await get(`https://${shop.host}/products/${encodeURIComponent(probe.handle)}.json?country=IT`)).json();
+  const same = product.variants.find((v) => v.id === probe.variants[0].id);
+  if (!same || same.price !== probe.variants[0].price) throw new Error("feed and product page disagree on price");
+  shop.currency = same.price_currency;
+  const fx = rates[shop.currency];
+  if (!fx) throw new Error("no exchange rate for " + shop.currency);
+  raw.sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
+  const out = raw.map((p) => convert(p, shop, fx)).filter(Boolean), n = {};
+  const kept = out.filter((i) => (n[i.category] = (n[i.category] || 0) + 1) <= PER_SHOP_CATEGORY);
+  if (!kept.length) throw new Error("feed had nothing usable");
+  console.log(`${shop.name}: ${raw.length} read, ${kept.length} kept`, n);
+  return kept;
+}
+
+let old = { items: [], shops: {} };
+try { old = JSON.parse(fs.readFileSync(OUT, "utf8")); } catch { /* first run */ }
+let rates = old.rates, ratesDate = old.ratesDate;
+try {
+  const xml = await (await get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")).text(), r = { EUR: 1 };
+  for (const m of xml.matchAll(/currency='([A-Z]{3})' rate='([\d.]+)'/g)) r[m[1]] = +m[2];
+  if (!r.USD || !r.GBP) throw new Error("unexpected ECB format");
+  rates = { EUR: 1, USD: r.USD, GBP: r.GBP }; ratesDate = (xml.match(/time='([\d-]+)'/) || [])[1];
+} catch (e) { if (!rates) throw e; console.warn("ECB rates unavailable, keeping the previous ones:", e.message); }
+
+const now = new Date().toISOString(), shops = {};
+const parts = await Promise.all(SHOPS.map(async (s) => {
+  try { const k = await readShop(s, rates); shops[s.name] = { checkedAt: now, count: k.length }; return k; }
+  catch (e) { // one shop failing never empties the feed: its last good items stay, with their old date
+    const k = old.items.filter((i) => i.merchant === s.name); console.warn(`${s.name} failed (${e.message}); keeping ${k.length} earlier items`);
+    shops[s.name] = { ...(old.shops || {})[s.name], count: k.length, error: true }; return k;
+  }
+}));
+if (Object.values(shops).every((s) => s.error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
+const items = parts.flat();
+fs.writeFileSync(OUT, `{"version":1,"generatedAt":${JSON.stringify(now)},"ratesDate":${JSON.stringify(ratesDate)},"rates":${JSON.stringify(rates)},"shops":${JSON.stringify(shops)},"items":[\n${items.map((i) => JSON.stringify(i)).join(",\n")}\n]}\n`);
+console.log("Wrote", items.length, "items");
