@@ -10,16 +10,19 @@ const SHOPS = [
   { host: "shop.pimoroni.com", name: "Pimoroni", origin: "non_eu" },
   { host: "shop.m5stack.com", name: "M5Stack", origin: "non_eu", brand: "M5Stack" },
   { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
-  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 20 } },
-  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 20 } },
+  { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, caps: { cool_tech: 60 } },
+  { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, caps: { cool_tech: 60 } },
   // Mainstream brands. "eu_store": euro prices and delivery in days, but the shop doesn't say where parcels start.
   { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
   { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
   { host: "eu-store.govee.com", name: "Govee", origin: "eu_store", brand: "Govee", everyday: true },
-  { host: "eu.ugreen.com", name: "UGREEN", origin: "eu_store", brand: "UGREEN", everyday: true, caps: { cool_tech: 30 } },
+  { host: "eu.ugreen.com", name: "UGREEN", origin: "eu_store", brand: "UGREEN", everyday: true },
+  { host: "eu.baseus.com", name: "Baseus", origin: "eu_store", brand: "Baseus", everyday: true },
+  { host: "www.mibrofit.com", name: "Mibro", origin: "eu_store", brand: "Mibro", everyday: true },
+  { host: "www.ulanzi.com", name: "Ulanzi", origin: "eu_store", brand: "Ulanzi", everyday: true, skip: /quick.?release|\bcage\b|\bplate\b|mount|strap|soft ?box|clamp|magic arm|ball ?head|backpack|\bbag\b|protection|^tools$|\b(f22|f38|falcam)\b|neck|expansion|fan\b|compatible with|\bfor (sony|canon|dji|gopro|insta360|action|pocket)|pocket 3|trigger|handle(?!d)|bowens|suction|tray|fluid head|\bcase\b|\brig\b/i, noEar: true, code: / (?:[A-Z]\d{3}\w{0,4}|\d{4})$/ },
   { host: "divoom.com", name: "Divoom", origin: "non_eu", brand: "Divoom", everyday: true },
 ];
-const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 90;
+const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 400;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
@@ -52,8 +55,9 @@ const RULES = [
 // "audio" is only what goes in or on your ears. Speakers, amps and players belong to "cool_tech".
 const EAR = /\b(iems?|in-?ears?|earphones?|earbuds?|earpieces?|ear-?clips?|headphones?|headsets?|tws|open-?ear|ear-? ?hooks|aeroclip|aerofit)\b/i;
 const HIFI = /\b(dacs?|amps?|amplifiers?|decoder|preamp|player|dap|speakers?|bookshelf|turntable|streamer|receiver|transmitter)\b|dac&amp/i;
-const JUNK = /gift ?card|worry-free|warranty|shipping|\bfee\b|refurbished|mystery|exclusive|prize|specific customers|ear ?tips|\bcables?\b|\bcable for|\bhdmi\b|\bcase$|carry case|travel case|adapter|enclosure|\bcaja\b|replacement|add-?on|accessor|bundle|combo|\bkit\b|\bpack\b|\d-?pack|dust ?bag|cleaning solution|brush|filter|mopping|dustbin|water (tank|station)|bracket|stand\b|outfits|service|guard plan|other( \d+)?$|relay switch|nfc card|solar panel|satellite|surround speaker|grommet|sticker|backpack straps|ear grips|(left|right) ear|eye mask|extension|\bfor govee\b|protector|holder|mascot|stylus|\btag$/i;
+const JUNK = /gift ?card|worry-free|warranty|shipping|\bfee\b|refurbished|mystery|exclusive|prize|specific customers|ear ?tips|\bcables?\b|\bcable for|\bhdmi\b|\bcase$|carry case|travel case|adapter|enclosure|\bcaja\b|replacement|add-?on|accessor|bundle|combo|\bkit\b|\bpack\b|\d-?pack|dust ?bag|cleaning solution|brush|filter|mopping|dustbin|water (tank|station)|bracket|stand\b|outfits|service|guard plan|other( \d+)?$|relay switch|nfc card|solar panel|satellite|surround speaker|grommet|sticker|backpack straps|ear grips|(left|right) ear|eye mask|extension|\bfor govee\b|silicone strap|woven|gift set|care\+|protector|holder|mascot|stylus|\btag$/i;
 function categorise(title, tags, type, shop, body) {
+  if (shop.noEar) return "cool_tech";
   if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
   if (shop.audio) return HIFI.test(title) || /dac|amp|player|decoder|speaker|interface|transmitter/i.test(type) ? "cool_tech" : EAR.test(`${title} ${type}`) || /\b(monitors?|dd|ba|planar|drivers?)\b/i.test(title) ? "audio" : HIFI.test(tags) && !EAR.test(tags) ? "cool_tech" : EAR.test(tags) ? "audio" : null;
   for (const [c, re] of RULES) if (re.test(title)) return shop.name === "M5Stack" && c === "tools_robotics" && /\b(core|stick|atom|dial|paper)/i.test(title) ? "esp32" : c;
@@ -126,8 +130,9 @@ function convert(p, shop, fx) {
   let title = raw.replace(/'{2,}/g, '"').replace(/^pre[- ]?sale\s+/i, "").replace(/\s+/g, " ").replace(/®|™/g, "").trim(), tags = [].concat(p.tags || []).join(" "), type = clean(p.product_type).trim();
   if (shop.everyday) {
     if (/^UGREEN ES$/i.test(p.vendor || "")) return null; // the same products again, in Spanish
-    if (JUNK.test(raw)) return null;
+    if (JUNK.test(raw) || (shop.skip && shop.skip.test(raw))) return null;
     title = title.replace(/^(\s*(\[[^\]]*\]|【[^】]*】))+\s*/, "").replace(/\s*[|｜]\s*/, ": ").replace(/\s*[|｜]\s*/g, ", ").replace(/[（(]\s*/g, "(").replace(/\s*[)）]/g, ")").trim();
+    if (shop.code) title = title.replace(shop.code, "");
     if (!title.toLowerCase().includes(shop.brand.toLowerCase())) title = `${shop.brand} ${title}`;
   }
   if (!v || !title || (!shop.everyday && SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;

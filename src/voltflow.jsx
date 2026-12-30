@@ -681,7 +681,7 @@ const isInstalled = () => window.matchMedia("(display-mode: standalone)").matche
 
 /* The feed can hold one gadget several times once it loops: `slot` tells those copies apart. */
 const slotOf = (i) => i.slot || i.id;
-const LOOP_MIN = 8;   // shorter lists, and searches, end instead of looping
+const LOOP_MIN = 2;   // a single item, and searches, end instead of looping
 const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
 const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
 
@@ -886,8 +886,8 @@ export default function VoltFlow() {
   }, [catalog, query, fitCount, visible, active, dismissed, prefs]);
   const current = visible[active];
   useEffect(() => {
-    if (!current || !current.round || current.round <= loops.current.told) return;
-    loops.current.told = current.round; toast("That was everything that fits. Reshuffled, so keep scrolling.");
+    if (!current || !current.round || loops.current.told) return;
+    loops.current.told = 1; toast("That was everything that fits. Reshuffled, so keep scrolling.");
   }, [current, toast]);
   useEffect(() => {
     if (!current) return;
@@ -949,6 +949,8 @@ export default function VoltFlow() {
   const close = () => setSheet(null);
   const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
   const stale = catalog && daysOld(catalog.generatedAt) > STALE_DAYS;
+  /* Only nearby slots exist on the page; empty space stands in for the rest, so a long feed scrolls as fast as a short one. */
+  const from = Math.max(0, Math.floor(active / 10) * 10 - 10), to = Math.min(visible.length, from + 40);
   return <div className="vf-root">
     <style>{CSS}</style>
     <div ref={mainRef}>
@@ -966,11 +968,11 @@ export default function VoltFlow() {
         {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget hidden<b>Raise to {cap(raiseTo)}</b></button>}
       </div>
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
-        <div className="vf-inner">
-          {visible.map((item, i) => Math.abs(i - active) <= 2
+        <div className="vf-inner" data-slots={visible.length} style={{ paddingTop: from * cardH }}>
+          {visible.slice(from, to).map((item, n) => [item, from + n]).map(([item, i]) => Math.abs(i - active) <= 2
             ? <Card key={slotOf(item)} item={item} index={i} total={visible.length} prefs={prefs} saved={savedById.has(item.id)} photo={(savedById.get(item.id) || {}).photo} wishCount={wishlist.length} on={cardActions} live={i === active} />
             : <div key={slotOf(item)} className="vf-card" aria-hidden="true" />)}
-          <section className="vf-card vf-end">
+          <section className="vf-card vf-end" style={{ marginTop: (visible.length - to) * cardH }}>
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
               : <div><Icon as={visible.length ? Check : Info} size={34} />
               <h2>{visible.length ? "You've seen everything that fits" : "Nothing fits these settings"}</h2>
