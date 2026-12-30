@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 
 /* ───────────── Editable constants ───────────── */
-const MAX_SEEN = 3000;
+const MAX_SEEN = 8000;
 const CATALOG_URL = "./catalog.json";
 const CATALOG_RECHECK_MS = 3 * 3600e3;
 const STALE_DAYS = 3;
@@ -539,6 +539,7 @@ function Badges({ item }) {
     <span className="vf-badge cat"><Icon as={cat.icon} size={14} />{cat.label}</span>
     <span className={"vf-badge " + o.cls} title={o.note}>{o.label}</span>
     {daysOld(item.fetchedAt) > STALE_DAYS && <span className="vf-badge live">Checked {ago(item.fetchedAt)}</span>}
+    {(item.old || item.round) && <span className="vf-badge dim">Seen before</span>}
   </div>;
 }
 const saleOf = (item) => { const m = item.pros.join(" ").match(/Listed at (\d+)% off/); return m ? +m[1] : 0; };
@@ -685,6 +686,9 @@ const LOOP_MIN = 2;   // a single item, and searches, end instead of looping
 const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
 const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
 
+/* Feed order: 0 new and in the picked categories, 1 new from other categories, 3 seen on an earlier visit, 4 repeats. */
+const groupOf = (i, p) => (i.slot ? 4 : i.pin !== undefined ? i.pin : inPicked(i, p) ? (i.old ? 3 : 0) : i.old ? -1 : 1);
+
 /* ───────────── App ───────────── */
 export default function VoltFlow() {
   const [prefs, setPrefs] = useState(DEFAULT_PREFS);
@@ -703,25 +707,28 @@ export default function VoltFlow() {
   const [install, setInstall] = useState(null);
 
   const scroller = useRef(null), mainRef = useRef(null);
-  const activeId = useRef(null), lastLoad = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0);
+  const activeId = useRef(null), lastLoad = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0), goTop = useRef(null), toldMore = useRef("");
   const baseline = useRef({}), writable = useRef({}), touched = useRef(false), timers = useRef({}), pending = useRef({});
   const latest = useRef({});
 
   /* Feed derivation: the budget is enforced here for every card. */
   const dismissed = useMemo(() => new Set(seen.dismissed), [seen.dismissed]);
-  const { visible, over, counts } = useMemo(() => {
-    const vis = [], ov = [], cnt = {}, q = words(query);
+  const { visible, over, counts, fitCount } = useMemo(() => {
+    const groups = [[], [], [], [], []], ov = [], cnt = {}, q = words(query); let own = 0;
     for (const it of feed) {
       if (dismissed.has(it.id) || (it.slot && q.length)) continue;
       if (q.length) { const h = haystack(it); if (!q.every((w) => h.includes(w))) continue; }
       const fits = fitsBudget(it, prefs);
       if (fits && !it.slot) cnt[it.category] = (cnt[it.category] || 0) + 1;
-      if (!inPicked(it, prefs)) continue;
-      if (fits) vis.push(it); else if (!it.slot) ov.push(effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode));
+      if (fits && inPicked(it, prefs) && !it.slot) own++;
+      const g = q.length ? 0 : groupOf(it, prefs);
+      if (fits) { if (g >= 0 && (inPicked(it, prefs) || !q.length)) groups[g].push(it); } else if (!it.slot && inPicked(it, prefs)) ov.push(effectiveMaxPrice(it, prefs.includeEuFees, prefs.vatMode));
     }
-    return { visible: vis, over: ov, counts: cnt };
+    const [fresh, others, , old, again] = groups;
+    /* Nothing picked fits: say so. All of it seen before: show it anyway, since it was asked for. */
+    const vis = !own && !again.length ? [] : fresh.length ? [...fresh, ...others, ...old, ...again] : [...old, ...others, ...again];
+    return { visible: vis, over: ov, counts: cnt, fitCount: own };
   }, [feed, dismissed, prefs, query]);
-  const fitCount = useMemo(() => visible.reduce((n, i) => n + (i.slot ? 0 : 1), 0), [visible]);
   const savedById = useMemo(() => new Map(wishlist.map((w) => [w.id, w])), [wishlist]);
   const raiseTo = useMemo(() => { if (!over.length) return null; const m = Math.min(...over); return PRESETS.find((p) => p >= m) || Math.ceil(m); }, [over]);
   latest.current = { prefs, feed, seen, visible, active, wishlist, savedById, sheet, dismissed };
@@ -792,17 +799,18 @@ export default function VoltFlow() {
     if (i !== latest.current.active) setIndex(i);
   }, [setIndex]);
   /* Keep the current card in place when the list changes around it. */
-  const order = visible.map(slotOf).join("|");
+  const order = useMemo(() => visible.map(slotOf).join("|"), [visible]);
   useLayoutEffect(() => {
     if (!cardH) return;
     let i = activeId.current ? visible.findIndex((v) => slotOf(v) === activeId.current) : -1;
+    if (goTop.current) { i = 0; if (feed === goTop.current) goTop.current = null; }   // a rebuilt feed starts at its first card
     if (i < 0) i = Math.min(latest.current.active, visible.length);
     const still = i === latest.current.active && placed.current === cardH;
     placed.current = cardH; setIndex(i);
     const el = scroller.current;
     if (still && Math.abs(el.scrollTop - i * cardH) < cardH) return;   // cards were only added further down: leave a swipe in progress alone
     if (Math.abs(el.scrollTop - i * cardH) > 1) el.scrollTo({ top: i * cardH, behavior: "auto" });
-  }, [order, cardH, setIndex]);
+  }, [order, feed, cardH, setIndex]);
   const move = useCallback((d) => {
     const el = scroller.current, h = el.clientHeight - 64;
     const i = Math.min(latest.current.visible.length, Math.max(0, latest.current.active + d));
@@ -814,7 +822,7 @@ export default function VoltFlow() {
   const wish = useCallback((item) => {
     const had = latest.current.savedById.get(item.id);
     if (had) { setWishlist((w) => w.filter((x) => x.id !== item.id)); toast("Removed from wishlist", { label: "Undo", run: () => setWishlist((w) => (w.some((x) => x.id === had.id) ? w : [had, ...w])) }); }
-    else setWishlist((w) => [{ ...item, slot: undefined, round: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
+    else setWishlist((w) => [{ ...item, slot: undefined, round: undefined, old: undefined, pin: undefined, savedPrice: item.priceEur, savedAt: Date.now(), note: "", photo: null }, ...w]);
   }, [toast]);
   const skip = useCallback((item) => {
     const tag = item.category + item.brand;
@@ -860,10 +868,10 @@ export default function VoltFlow() {
   /* Fresh order without loop copies. The card being read stays on screen, at the top. */
   const rebuild = () => {
     const { seen: s, wishlist: w, feed: f } = latest.current, here = f.find((i) => slotOf(i) === activeId.current);
-    const list = rank(catalog.items, s.keys, s.tags, w, salt), at = here ? list.findIndex((i) => i.id === here.id) : -1;
-    if (at > 0) list.unshift(list.splice(at, 1)[0]);
-    if (here) { activeId.current = here.id; setActive(0); }
-    setFeed(list);
+    const saw = new Set(s.keys), list = rank(catalog.items, s.keys, s.tags, w, salt).map((i) => (saw.has(i.id) ? { ...i, old: true } : i));
+    const at = here && inPicked(here, latest.current.prefs) ? list.findIndex((i) => i.id === here.id) : -1;
+    if (at >= 0) list.unshift({ ...list.splice(at, 1)[0], old: undefined, pin: 0 });
+    activeId.current = at >= 0 ? here.id : null; goTop.current = list; setActive(0); setFeed(list);
   };
   useEffect(() => {
     if (!catalog || !hydrated) return;
@@ -874,24 +882,31 @@ export default function VoltFlow() {
   }, [catalog, hydrated, salt]);
   /* Changed limits apply to everything, so a feed that has looped starts over with them. */
   const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode]);
-  useEffect(() => { if (catalog && latest.current.feed.some((i) => i.slot)) rebuild(); }, [limits]);
-  /* Near the end, add everything that fits once more in a new order, so the feed keeps going. */
+  const catKey = prefs.selectedCategories.join(), lastCats = useRef(catKey);
+  useLayoutEffect(() => {
+    const switched = lastCats.current !== catKey; lastCats.current = catKey;
+    if (catalog && hydrated && (switched || latest.current.feed.some((i) => i.slot))) rebuild();   // another category starts with what hasn't been seen yet
+  }, [limits]);
+  /* Only once everything that fits, in every category, has been shown: go round again in a new order. */
   useEffect(() => {
-    if (!catalog || query || fitCount < LOOP_MIN || visible.length - active > 6) return;
+    if (!catalog || query || goTop.current || visible.length < LOOP_MIN || visible.length - active > 6) return;
     const { seen: s, wishlist: w } = latest.current, round = ++loops.current.made;
-    const last = new Set(visible.slice(-Math.min(20, Math.floor(fitCount / 2))).map((i) => i.id));
-    const all = rank(catalog.items, s.keys, s.tags, w, "loop" + Date.now()).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs) && inPicked(i, prefs));
+    const all = rank(catalog.items, [], s.tags, w, "loop" + Date.now()).filter((i) => !dismissed.has(i.id) && fitsBudget(i, prefs));
+    const last = new Set(visible.slice(-Math.min(20, Math.floor(all.length / 2))).map((i) => i.id));
     const next = [...all.filter((i) => !last.has(i.id)), ...all.filter((i) => last.has(i.id))];
     setFeed((f) => [...f, ...next.map((i) => ({ ...i, slot: `${i.id}~${round}`, round }))]);
-  }, [catalog, query, fitCount, visible, active, dismissed, prefs]);
+  }, [catalog, query, visible, active, dismissed, prefs]);
   const current = visible[active];
+  const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
   useEffect(() => {
-    if (!current || !current.round || loops.current.told) return;
-    loops.current.told = 1; toast("That was everything that fits. Reshuffled, so keep scrolling.");
+    if (!current || query) return;
+    const g = groupOf(current, prefs);
+    if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`That's every new ${catText} gadget that fits. Next: new finds from other categories.`); }
+    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(fitCount && prefs.selectedCategories.length && active === 0 ? `You've already seen every ${catText} gadget that fits. New finds follow them.` : "You've seen everything new that fits. These are from before; new ones arrive daily."); }
   }, [current, toast]);
   useEffect(() => {
     if (!current) return;
-    const t = setTimeout(() => setSeen((s) => (s.keys.includes(current.id) ? s : { ...s, keys: [...s.keys, current.id].slice(-MAX_SEEN) })), 1500);
+    const t = setTimeout(() => setSeen((s) => (s.keys.includes(current.id) ? s : { ...s, keys: [...s.keys, current.id].slice(-MAX_SEEN) })), 600);
     return () => clearTimeout(t);
   }, [current && current.id]);
   const jumpTop = () => { activeId.current = null; latest.current.active = 0; if (scroller.current) scroller.current.scrollTo({ top: 0, behavior: "auto" }); };
@@ -900,14 +915,14 @@ export default function VoltFlow() {
   const findSimilar = (item) => {
     setSheet(null);
     const { prefs: p, feed: f } = latest.current;
-    const pool = f.filter((i) => !i.slot && !dismissed.has(i.id) && fitsBudget(i, p) && inPicked(i, p));
+    const pool = f.filter((i) => !i.slot && !dismissed.has(i.id) && fitsBudget(i, p) && (inPicked(i, p) || !inPicked(item, p)));
     const hits = similarTo(item, pool);
     if (!hits.length) { toast("Nothing similar fits your budget and categories."); return; }
     const here = f.findIndex((i) => slotOf(i) === activeId.current), cur = f[here];
     if (cur && hits.some((h) => h.id === cur.id)) hits.splice(hits.findIndex((h) => h.id === cur.id), 1);
     const ids = new Set(hits.map((h) => h.id)), looped = cur && cur.slot, tag = Date.now();
     const rest = f.filter((i, n) => !ids.has(i.id) || (looped && n < here)), at = rest.indexOf(cur) + 1;
-    const put = looped ? hits.map((h) => ({ ...h, slot: `${h.id}~s${tag}` })) : hits;
+    const put = looped ? hits.map((h) => ({ ...h, slot: `${h.id}~s${tag}` })) : hits.map((h) => ({ ...h, pin: cur ? groupOf(cur, p) : 0 }));
     setQueryRaw(""); setFeed([...rest.slice(0, at), ...put, ...rest.slice(at)]);
     toast(`${hits.length} similar ${hits.length === 1 ? "gadget is" : "gadgets are"} next in the feed`);
   };
@@ -947,7 +962,6 @@ export default function VoltFlow() {
   useEffect(() => { if (mainRef.current) mainRef.current.inert = !!sheet; }, [sheet]);
 
   const close = () => setSheet(null);
-  const catText = !prefs.selectedCategories.length ? "All" : prefs.selectedCategories.length === 1 ? CATS[prefs.selectedCategories[0]].label : `${prefs.selectedCategories.length} categories`;
   const stale = catalog && daysOld(catalog.generatedAt) > STALE_DAYS;
   /* Only nearby slots exist on the page; empty space stands in for the rest, so a long feed scrolls as fast as a short one. */
   const from = Math.max(0, Math.floor(active / 10) * 10 - 10), to = Math.min(visible.length, from + 40);

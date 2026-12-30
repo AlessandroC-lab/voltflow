@@ -20,9 +20,16 @@ const SHOPS = [
   { host: "eu.baseus.com", name: "Baseus", origin: "eu_store", brand: "Baseus", everyday: true },
   { host: "www.mibrofit.com", name: "Mibro", origin: "eu_store", brand: "Mibro", everyday: true },
   { host: "www.ulanzi.com", name: "Ulanzi", origin: "eu_store", brand: "Ulanzi", everyday: true, skip: /quick.?release|\bcage\b|\bplate\b|mount|strap|soft ?box|clamp|magic arm|ball ?head|backpack|\bbag\b|protection|^tools$|\b(f22|f38|falcam)\b|neck|expansion|fan\b|compatible with|\bfor (sony|canon|dji|gopro|insta360|action|pocket)|pocket 3|trigger|handle(?!d)|bowens|suction|tray|fluid head|\bcase\b|\brig\b/i, noEar: true, code: / (?:[A-Z]\d{3}\w{0,4}|\d{4})$/ },
+  { host: "thepihut.com", name: "The Pi Hut", origin: "non_eu", min: 7, skip: /\bheaders?\b|sled\b|protection board|wroom|\bmodule \(|^programming\b|riser|adapters?\b|raw panel|getting started|guide\b|notepad|\bpen\b|pliers|zipper|protective|rack|sticker|tweezers|paint|filament|\bLEGO\b|minifig|screen protector|keyring|gift|\bsim\b|voucher/i },
+  { host: "www.keychron.com", name: "Keychron", origin: "non_eu", brand: "Keychron", everyday: true, noEar: true, skip: /key ?caps?|\bswitch(es)?\b(?!.*keyboard)|plate|trackball 25|foam|stabilizer|open source|\bpcb\b|gasket|knob\b(?!.*keyboard)|palm rest|wrist rest|desk ?mat|dongle|receiver|feet|\bpad set\b|barebone case|cover\b|pouch|carrying|puller|lube|screw|o-ring|artisan|coiled/i },
+  { host: "epomaker.com", name: "Epomaker", origin: "non_eu", brand: "Epomaker", everyday: true, noEar: true, skip: /key ?caps?|switch(es)? (set|benefit|sample)|\bswitch(es)?$|^accessories$|mystery|wrist rest|desk ?mat|coiled|section|puller/i },
+  { host: "shop.8bitdo.com", name: "8BitDo", origin: "non_eu", brand: "8BitDo", everyday: true, noEar: true, skip: /test buy|keychain|abxy|mod kit|conductive|clip\b|wrist rest|battery|charging dock|key ?caps?|joystick cap|d-pad|sticks?\b(?!.*(keyboard|controller))|buttons\b|worry|switch(es)? pack|cover/i },
+  { host: "anbernic.com", name: "Anbernic", origin: "non_eu", brand: "Anbernic", everyday: true, noEar: true, skip: /\bbag\b|\bcase\b|film|tempered|\bcard\b|cable|lens|grip/i },
+  { host: "soundpeats.com", name: "SoundPEATS", origin: "non_eu", brand: "SoundPEATS", everyday: true },
+  { host: "shenzhenaudio.com", name: "Shenzhen Audio", origin: "non_eu", audio: true, skip: /nozzle|accessor|adapter|\bbox\b|\bcard for\b|filter|cable|ear ?tips|\bpads?\b/i, caps: { cool_tech: 60 } },
   { host: "divoom.com", name: "Divoom", origin: "non_eu", brand: "Divoom", everyday: true },
 ];
-const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 400;
+const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 900;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url) {
@@ -36,7 +43,7 @@ async function get(url) {
 }
 
 const clean = (h) => String(h || "").replace(/<(script|style|video)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|div|tr|td)>|<br[^>]*>/gi, " \n ").replace(/<[^>]*>/g, " ")
-  .replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&quot;|&#34;/g, '"').replace(/&#39;|&rsquo;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&deg;/g, "°").replace(/&[a-z]+;|&#\d+;/gi, " ").replace(/[ \t]+/g, " ");
+  .replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&quot;|&#34;/g, '"').replace(/&#39;|&rsquo;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&deg;/g, "°").replace(/&[a-z]+;|&#\d+;/gi, " ").replace(/[ \t\u00a0]+/g, " ");
 const clip = (s, n) => { s = s.replace(/\s+/g, " ").trim(); if (s.length <= n) return s; const c = s.slice(0, n - 1); const i = c.lastIndexOf(" "); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[\s,;:.–-]+$/, "") + "…"; };
 const uniq = (a) => [...new Set(a)];
 
@@ -130,15 +137,16 @@ function convert(p, shop, fx) {
   let title = raw.replace(/'{2,}/g, '"').replace(/^pre[- ]?sale\s+/i, "").replace(/\s+/g, " ").replace(/®|™/g, "").trim(), tags = [].concat(p.tags || []).join(" "), type = clean(p.product_type).trim();
   if (shop.everyday) {
     if (/^UGREEN ES$/i.test(p.vendor || "")) return null; // the same products again, in Spanish
-    if (JUNK.test(raw) || (shop.skip && shop.skip.test(raw))) return null;
+    if (JUNK.test(raw)) return null;
     title = title.replace(/^(\s*(\[[^\]]*\]|【[^】]*】))+\s*/, "").replace(/\s*[|｜]\s*/, ": ").replace(/\s*[|｜]\s*/g, ", ").replace(/[（(]\s*/g, "(").replace(/\s*[)）]/g, ")").trim();
     if (shop.code) title = title.replace(shop.code, "");
     if (!title.toLowerCase().includes(shop.brand.toLowerCase())) title = `${shop.brand} ${title}`;
   }
+  if (shop.skip && (shop.skip.test(raw) || shop.skip.test(type))) return null;
   if (!v || !title || (!shop.everyday && SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
   if (/\b(915|433|470) ?mhz/i.test(title) && !/868/.test(title)) return null; // wrong radio band for a European default
   const price = Math.round((+v.price / fx) * 100) / 100;
-  if (price < (shop.everyday ? 8 : MIN_EUR) || price > MAX_EUR) return null;
+  if (price < (shop.min || (shop.everyday ? 8 : MIN_EUR)) || price > MAX_EUR) return null;
   const body = clean(p.body_html), category = categorise(title, tags, type, shop, body); if (!category) return null;
   const was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
@@ -164,7 +172,7 @@ async function readShop(shop, rates) {
   /* country=IT asks for the price an Italian visitor sees. A shop's stated currency can be wrong, so it is
      read from a product page and that product's price must equal the feed's, or the shop is skipped. */
   const raw = [];
-  for (let page = 1; page <= 14; page++) {
+  for (let page = 1; page <= 40; page++) {
     const { products } = await (await get(`https://${shop.host}/products.json?limit=250&country=IT&page=${page}`)).json();
     if (!Array.isArray(products)) throw new Error("unexpected feed");
     raw.push(...products); if (products.length < 250) break;
@@ -207,6 +215,24 @@ const parts = await Promise.all(SHOPS.map(async (s) => {
   }
 }));
 if (Object.values(shops).every((s) => s.error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
-const items = parts.flat();
+/* One product sold by several shops appears once: the EU shop's listing if there is one, otherwise the cheapest. */
+const GENERIC = /^(\d+(\.\d+)?mm|\d+(dd|ba|est|bc)\S*|in-?ears?|iems?|earphones?|headphones?|earbuds?|headsets?|hi-?fi|hi-?res|dynamic|planar|driver|drivers|dual|triple|three|two|single|balanced|portable|usb|dac\S*|amp|desktop|bluetooth|wireless|flagship|universal|wired|open-?back|closed?-?back|over-?ear|hybrid|audio|with|fully|decoder|high|hybrids?|magnetic|electrostatic|monitor|music|\W+)$/i;
+function sameKeys(i) {
+  const words = i.name.toLowerCase().replace(/[()\[\],:|/]/g, " ").split(/\s+/).filter(Boolean), keys = ["n:" + words.join(" ").replace(/[^a-z0-9.]+/g, "")];
+  const sku = (i.mpn || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (/^(ADA|DFR|SKU|K|U|M|C|SEN|SEED|PIM|ZIP|KIT|WS|SC|DEV|BOB|SER|FIT|A)\d{3,}/.test(sku) && !/^(SC|A)\d{3,}/.test(sku) || /^ADA\d+/.test(sku)) keys.push("s:" + i.brand.toLowerCase() + sku);
+  if (i.category === "audio" || HIFI.test(i.name)) {
+    const cut = words.findIndex((w, n) => n > 0 && GENERIC.test(w)), core = cut < 0 ? words : words.slice(0, cut);
+    if (core.length > 1) keys.push("a:" + core.join("").replace(/[^a-z0-9]/g, ""));
+  }
+  return keys;
+}
+const better = (a) => (a.originZone === "non_eu" ? 1000 : 0) + a.priceEur;
+const taken = new Set(), items = [], merged = [];
+for (const i of parts.flat().sort((a, b) => better(a) - better(b))) {
+  const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) merged.push(`${i.merchant}: ${i.name} [${hit}]`); else items.push(i);
+  if (!hit) k.forEach((x) => taken.add(x));
+}
+console.log("Merged", merged.length, "duplicates"); if (process.env.SHOW_MERGED) console.log(merged.filter((_, n) => n % 9 === 0).join("\n"));
 fs.writeFileSync(OUT, `{"version":1,"generatedAt":${JSON.stringify(now)},"ratesDate":${JSON.stringify(ratesDate)},"rates":${JSON.stringify(rates)},"shops":${JSON.stringify(shops)},"items":[\n${items.map((i) => JSON.stringify(i)).join(",\n")}\n]}\n`);
 console.log("Wrote", items.length, "items");
