@@ -29,7 +29,7 @@ Error generating stack: `+l.message+`
 .vf-inner{position:relative}
 .vf-card{position:relative;height:calc(100vh - 64px);height:calc(var(--h) - 64px);scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden;display:flex;flex-direction:column;border-bottom:1px solid var(--line);background:var(--bg)}
 .vf-card{--acc:hsl(var(--hue) 92% 76%);--deep:hsl(var(--hue) 48% 13%);--mid:hsl(var(--hue) 42% 22%)}
-.vf-stage{position:relative;height:56%;flex:none;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;background:radial-gradient(circle at 50% 46%,hsl(var(--hue) 62% 34%),hsl(var(--hue) 55% 13%) 72%)}
+.vf-stage{position:relative;flex:0 1 56%;min-height:32%;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none;background:radial-gradient(circle at 50% 46%,hsl(var(--hue) 62% 34%),hsl(var(--hue) 55% 13%) 72%)}
 .vf-show{position:absolute;inset:0 0 24px;display:flex;align-items:center;justify-content:center}.vf-stage:not(.shot) .vf-show{padding:52px 16px 10px}
 .vf-card.live .vf-show{animation:vf-zoom .55s cubic-bezier(.2,.9,.25,1)}
 .vf-stage.wide .shop{height:auto;max-height:100%;-webkit-mask:linear-gradient(transparent,#000 9%,#000 91%,transparent);mask:linear-gradient(transparent,#000 9%,#000 91%,transparent)}
@@ -37,9 +37,9 @@ Error generating stack: `+l.message+`
 .vf-beat{position:absolute;inset:0;display:grid;place-items:center;color:#fb3b63;pointer-events:none;opacity:0;animation:vf-beat .85s ease-out;filter:drop-shadow(0 6px 18px #0006)}
 .vf-svg,.vf-photo{position:relative;width:100%;height:100%;display:block}.vf-photo{object-fit:contain}.vf-pv:has(.shop:not(.wait)),.vf-thumb:has(.shop:not(.wait)){background:#fff}.vf-photo.wait{position:absolute;opacity:0;pointer-events:none}
 .vf-stage .vf-svg{max-width:760px}
-.vf-info{position:relative;z-index:1;flex:1;margin-top:-24px;border-radius:24px 24px 0 0;padding:18px 82px 16px 18px;background:linear-gradient(170deg,var(--mid),var(--deep) 62%);overflow:hidden;display:flex;justify-content:center}
+.vf-info{position:relative;z-index:1;flex:1 0 auto;margin-top:-24px;border-radius:24px 24px 0 0;padding:18px 82px 16px 18px;background:linear-gradient(170deg,var(--mid),var(--deep) 62%);overflow:hidden;display:flex;justify-content:center}
 .vf-card.live .vf-col>*{animation:vf-rise .42s cubic-bezier(.2,.8,.3,1) backwards}.vf-card.live .vf-col>:nth-child(2){animation-delay:.04s}.vf-card.live .vf-col>:nth-child(3){animation-delay:.08s}.vf-card.live .vf-col>:nth-child(n+4){animation-delay:.12s}
-.vf-col{width:100%;max-width:760px;display:flex;flex-direction:column;gap:8px}
+.vf-col{width:100%;max-width:760px;display:flex;flex-direction:column;gap:8px}.vf-col>*{flex:none}
 .vf-badges{display:flex;flex-wrap:wrap;gap:6px}
 .vf-badge{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;line-height:1;font-weight:700;padding:6px 10px;border-radius:20px;border:1px solid transparent}.vf-badge.cat{background:hsl(var(--hue,158) 92% 76%);color:hsl(var(--hue,158) 60% 10%)}
 .vf-badge.ok{background:#ffffff1c;color:#fff}
@@ -127,6 +127,8 @@ Error generating stack: `+l.message+`
 @media (min-width:1040px){.vf-info{padding-right:16px}}
 @media (max-height:760px){.vf-info h2{-webkit-line-clamp:2}}
 @media (max-height:640px){.vf-chips{max-height:28px}.vf-hook{-webkit-line-clamp:1}.vf-rail>button{height:46px;width:52px}.vf-info{padding-top:12px}.vf-col{gap:6px}.vf-root .vf-shop{min-height:40px}}
+@media (max-height:640px) and (max-width:380px){.vf-info{padding-bottom:10px}.vf-root .vf-info h2{font-size:23px}.vf-price strong{font-size:32px}}
+@media (max-height:600px) and (max-width:380px){.vf-hook{display:none}}
 @media (max-height:500px){.vf-chips,.vf-hook{display:none}.vf-rail small{display:none}.vf-rail>button{height:40px}.vf-rail{gap:4px}}
 @media (prefers-reduced-motion:reduce){.vf-root *{animation:none!important;transition:none!important}.vf-feed{scroll-behavior:auto}}
 `;var Fh=oa(Rn(),1);window.storage={async get(e){let t=localStorage.getItem(e);return t===null?null:{key:e,value:t}},async set(e,t){return localStorage.setItem(e,t),{key:e,value:t}},async list(e=""){return{keys:Object.keys(localStorage).filter(t=>t.startsWith(e))}}};(0,Ph.createRoot)(document.getElementById("root")).render((0,Fh.jsx)(Pd,{}));"serviceWorker"in navigator&&navigator.serviceWorker.register("./sw.js").catch(()=>{});})();

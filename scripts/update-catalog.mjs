@@ -14,10 +14,18 @@ const SHOPS = [
   { host: "lilygo.cc", name: "LILYGO", origin: "non_eu", brand: "LILYGO" },
   { host: "www.linsoul.com", name: "Linsoul", origin: "non_eu", audio: true, skip: /\bDJ\d\d|RedChain|\bBT\d\d|adapter|\bcable|sale\b/i, caps: { cool_tech: 150 } },
   { host: "hifigo.com", name: "HiFiGO", origin: "non_eu", audio: true, skip: /adapter|UTWS|\bcable|\bsale\b|2pin .*mmcx/i, caps: { cool_tech: 150 } },
+  /* OpenELAB also resells brands read above from their own shops, and sells a lot of factory equipment: both are left out. "resells" checks the rest for near-duplicates. */
+  { host: "openelab.io", name: "OpenELAB", origin: "eu_store", resells: true, min: 6, max: 300, caps: { tools_robotics: 450, displays_hid: 350 },
+    noVendor: /^(m5stack|lilygo|arduino|raspberry pi|adafruit|sunfounder|soldered|lanbao|mean ?well|kst|cubemars|steadywin|damiao|lkmtech|lkmotor|robstride.*|goodisplay|quectel|milesight|ai-?thinker|espressif|changingtek|dobot|elephant robotics|robotis|ecome|slamtec|twowin|genisom.*|laserpecker|xtool|simcom|unitree|feetech|encos|myactuator|wheeltec|boardoza|orbbec|benewake|inspire.*|agibot|hessian|inovance|omron|dfrobot gravity)$/i,
+    skip: /m5 ?stack|m5stick|lilygo|\bT-(deck|beam|echo|display|embed|watch)|arduino (uno|nano|mega|portenta|nicla|opta)|raspberry pi (3|4|5|zero|pico|400|500)\b(?!.*(hat|for))|wholesale|\bpcs\b|US ?915|AU ?915|AS ?923|410-525|\bNB\b|-NB\b|NB-IoT|\bCB\b|-CB\b|raw panel|spare|gripper|actuator|joint|frameless|gimbal motor|torque motor|transmitter|industrial|modbus|\bplc\b|din-?rail|wall switch|valve|relay module|transceiver|\bSFP\b|mini ?pcie|adapter|\bhub\b|bare|\bchip\b|wroom|wrover|mini-?1 module|antenna|refill|consumable|sheet|\bend mill|collet|nozzle|clip-a|strap|excluding|deposit|test\b|gift|shopping bag/i },
+  { host: "lab401.com", name: "Lab401", origin: "eu_stock", min: 15, skip: /mifare|modifiable|desfire|icode|\bntag|\btags?\b|t5577|keyfob|biochip|protector|hardshell|headers|decoy|stealth|undetectable|magic card|blank|pack of|boosters|extenders|silicone|\bcards?\b/i },
   // Mainstream brands. "eu_store": euro prices and delivery in days, but the shop doesn't say where parcels start.
   { host: "www.hifiheadphones.co.uk", name: "HiFiHeadphones", origin: "non_eu", audio: true, skip: /refurb|open box|b-stock|ex-?demo|earplug|ear ?pads?|ear ?tips|\bcables?$|adapt[eo]r|\bcase\b|usb conditioner|power|warranty|input devices|\btools?\b|dongle for|yoke|upgrade|ground|blocker|vacuum|headband|travel companion|replacement/i },
   { host: "www.earbuds.ie", name: "Earbuds.ie", origin: "eu_stock", audio: true, skip: /power ?bank|bundle|stand\b/i },
   { host: "eu.soundcore.com", name: "soundcore", origin: "eu_stock", brand: "soundcore", everyday: true },
+  { host: "kreafunk.com", name: "Kreafunk", origin: "eu_stock", brand: "Kreafunk", everyday: true, skip: /cushion|hard case|fabric|base\/stand|adapt|^(hush|cloudy|paddy|roar)$/i,
+    noun: (tags, type) => (/kids/i.test(type) ? "Kids Headphones" : /kat-horetelefoner/.test(tags) && !/powerbank/i.test(tags) ? "Bluetooth Headphones" : /powerbank/i.test(tags) ? "Power Bank" : /oplad|ladekabel/i.test(tags) && !/belysning/.test(tags) ? "Charger" : /alarmer/i.test(tags) ? "Alarm Clock" : /radio/i.test(tags) ? "Radio" : /hojttalere/.test(tags) ? "Bluetooth Speaker" : /belysning/.test(tags) ? "Lamp" : "") },
+  { host: "iniushop.com", name: "INIU", origin: "eu_store", brand: "INIU", everyday: true, noEar: true, skip: /gift|cable|case\b/i },
   { host: "eu.switch-bot.com", name: "SwitchBot", origin: "eu_stock", brand: "SwitchBot", everyday: true },
   { host: "eu-store.govee.com", name: "Govee", origin: "eu_store", brand: "Govee", everyday: true },
   { host: "eu.baseus.com", name: "Baseus", rated: 3.1, origin: "eu_store", brand: "Baseus", everyday: true },
@@ -81,7 +89,7 @@ function categorise(title, tags, type, shop, body) {
   const c = categoryOf(title, tags, type, shop, body); return c === "audio" && overHead(title, type, body) ? "cool_tech" : c;
 }
 function categoryOf(title, tags, type, shop, body) {
-  if (shop.noEar) return "cool_tech";
+  if (shop.noEar || (shop.noun && !/headphones/i.test(title))) return "cool_tech";
   if (shop.everyday) return JUNK.test(title) || /cable|bundle|deal|gift|seel|enclosure|adapter|stands?$/i.test(type) ? null : /amplifier|\bamp\b|\bdac\b|preamp/i.test(title) ? "cool_tech" : EAR.test(title) || (!/speaker/i.test(title + type) && (EAR.test(type) || (!title.includes(":") && EAR.test(body.slice(0, 300))))) ? "audio" : "cool_tech";
   if (shop.audio) return (HIFI.test(title) && !/earphones? with .*\bdac\b/i.test(title)) || /dac|amp|player|decoder|speaker|interface|transmitter/i.test(type) ? "cool_tech" : EAR.test(`${title} ${type}`) || /\b(monitors?|dd|ba|planar|drivers?)\b/i.test(title) ? "audio" : HIFI.test(tags) && !EAR.test(tags) ? "cool_tech" : EAR.test(tags) ? "audio" : null;
   for (const [c, re] of RULES) if (re.test(title)) return shop.name === "M5Stack" && c === "tools_robotics" && /\b(core|stick|atom|dial|paper)/i.test(title) ? "esp32" : c;
@@ -160,19 +168,21 @@ function convert(p, shop, fx) {
     const maker = shop.brand || (shop.vendorNames ? clean(p.vendor).trim() : "");
     if (maker && !title.toLowerCase().includes(maker.toLowerCase())) title = `${maker} ${title}`;
   }
+  if (shop.noun) { const n = shop.noun(tags, type), last = n.split(" ").pop(); if (n && !new RegExp(last, "i").test(title)) title += " " + n; }
+  if (shop.noVendor && shop.noVendor.test(clean(p.vendor).trim())) return null;
   if (shop.only && !shop.only.test(`${raw} ${type}`)) return null;
   if (shop.skip && (shop.skip.test(raw) || shop.skip.test(type))) return null;
   if (!v || !title || (!shop.everyday && SKIP.test(title) && !SKIP_KEEP.test(title)) || /e-?book|magazine|book|course|pdf|content block/i.test(type) || /^(cable|case|component|adapter|earphone cable|audio cable|eartips|accessor(y|ies)|bundles|home automation|cd dvd ess|boxes bundels|headphone cable|cable convertors?)$/i.test(type)) return null;
   if (/\b(915|433|470) ?mhz/i.test(title) && !/868/.test(title)) return null; // wrong radio band for a European default
   const price = Math.round((+v.price / fx) * 100) / 100;
-  if (price < (shop.min || (shop.everyday ? 8 : MIN_EUR)) || price > MAX_EUR) return null;
+  if (price < (shop.min || (shop.everyday ? 8 : MIN_EUR)) || price > (shop.max || MAX_EUR)) return null;
   const body = clean(p.body_html), category = categorise(title, tags, type, shop, body); if (!category) return null;
   const ear = category === "audio", wireless = ear && isWireless(title, type, body, shop);
   if (ear && !EAR.test(title) && !/\b(monitors?|dd|ba|buds)\b/i.test(title)) title += wireless ? " Wireless Earbuds" : " Wired Earphones";
   if (shop.audio && !ear && /^headphones$/i.test(type) && !EAR.test(title)) title += " Headphones";
   const was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
-  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
+  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.resells ? "Euro shop run from Germany" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
   const cav = [];
   if (shop.rated) cav.push(`Buyers rate this store ${shop.rated} out of 5 on Trustpilot, mostly over support. A big retailer may be safer.`);
   if (category === "lora_rf" && /lora|433|868|915/i.test(title + body)) cav.push("Choose the 868 MHz version for Europe.");
@@ -274,11 +284,28 @@ function sameKeys(i) {
   if (core.split(" ").length > 1 && core.length > 8) keys.push("v:" + i.category + i.brand.toLowerCase() + core);
   return keys;
 }
-/* The listing shown yesterday is kept unless another is clearly better, or a product already seen would come back under another shop. */
+/* Several shops, one product: the cheapest once import costs are added. The listing already shown stays unless another is clearly
+   better, or a product already seen would come back under another shop. */
 const shown = new Set(old.items.map((i) => i.id));
-const better = (a) => (a.originZone === "non_eu" ? 1000 : 0) + a.priceEur * (shown.has(a.id) ? 0.85 : 1);
+const landed = (i) => (i.originZone !== "non_eu" ? i.priceEur : i.priceEur <= 150 ? i.priceEur + 6.1 : i.priceEur * 1.25);
+const better = (i) => landed(i) * (shown.has(i.id) ? 0.7 : 1);
+/* A reseller words names its own way, so its items are also compared word by word with the other shops' items of the same brand. */
+const FILLER = new Set("the a an and with for of to in by on from official original new kit board module development dev based compatible support supports onboard version edition inch ips lcd display screen type-c usb wifi bluetooth ble iot raspberry pi pico arduino esp32 studio".split(" "));
+const wordsOf = (i) => new Set(i.name.toLowerCase().replace(/(\d)[ -]?inch(es)?\b|(\d)["”″]/g, "$1$3in").replace(/[^a-z0-9.+]+/g, " ").split(" ").map((w) => w.replace(/^\.+|\.+$/g, "")).filter((w) => w && !FILLER.has(w)));
+const RESELLERS = new Set(SHOPS.filter((s) => s.resells).map((s) => s.name));
+function alreadySold(all) {
+  const own = all.filter((i) => !RESELLERS.has(i.merchant)).map(wordsOf), at = new Map();
+  own.forEach((w, n) => w.forEach((x) => at.set(x, (at.get(x) || []).concat(n))));
+  return (i) => {
+    const w = wordsOf(i), brand = i.brand.toLowerCase().split(" ")[0], k = [...w].filter((x) => x !== brand), hits = new Map();
+    for (const x of k) for (const n of at.get(x) || []) hits.set(n, (hits.get(n) || 0) + 1);
+    for (const [n, c] of hits) { const o = [...own[n]].filter((x) => x !== brand).length; if (c >= 2 && c / Math.min(k.length, o) >= 0.75 && c / Math.max(k.length, o) >= 0.45 && ![...w].some((x) => /^\d+(\.\d+)?in$/.test(x) && !own[n].has(x))) return true; }
+    return false;
+  };
+}
+const ready = parts.flat().map(tidy).filter(Boolean), sold = alreadySold(ready);
 const taken = new Set(), items = [], merged = [], owner = new Map(), variants = new Set();
-for (const i of parts.flat().map(tidy).filter(Boolean).sort((a, b) => better(a) - better(b))) {
+for (const i of ready.filter((i) => !RESELLERS.has(i.merchant) || !sold(i)).sort((a, b) => better(a) - better(b))) {
   const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
   if (!hit) k.forEach((x) => { taken.add(x); owner.set(x, i); });
 }
