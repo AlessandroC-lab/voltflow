@@ -1,0 +1,16 @@
+name: Try new shops
+on: { push: { branches: [trial] } }
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: trial }
+      - run: node scripts/trial.mjs
+      - run: |
+          git add out
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Trial results"
+          git push
