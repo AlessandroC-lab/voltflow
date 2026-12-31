@@ -1,6 +1,6 @@
 # Voltflow
 
-A swipeable feed of maker gadgets with prices landed in Italy. It is an installable web app: no account, no AI service, no API key, no tracking, no running cost.
+A swipeable feed of maker gadgets with prices landed in Italy. It is an installable web app: no account, no AI service, no tracking, no running cost.
 
 ## How it works
 
@@ -13,6 +13,10 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 ## Find a gadget from a video or link
 
 Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/find.js`). It can't recognise something that is only shown or spoken.
+
+## Search now
+
+**Categories → Search the shops for new gadgets now** starts the same search by hand, for one category or for everything. Either press **Run workflow** on GitHub, or give the app a fine-grained GitHub key limited to this repository with only *Actions: Read and write*. The key is stored on the phone, is never exported, and goes only to `api.github.com`. Shops read in the last ten minutes are skipped.
 
 ## Explore
 
@@ -37,9 +41,10 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 
 ## What the app can reach
 
-The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and two services used by **From link**:
+The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and three services:
 
-- `www.youtube.com`, asked for a video's title when you look up a YouTube link.
+- `api.github.com`, only when you use **Search now** with your own key.
+- `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link.
 - `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** or share a link to the app. It receives the link.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.

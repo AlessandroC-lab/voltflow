@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited } from "./cite.js";
+import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, progress as huntProgress, shopsFor } from "./hunt.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -21,7 +22,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra" };
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github" };   // github: the key for Search now, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const MAX_COMPARE = 3, MAX_LISTS = 30;
 const DEFAULT_PREFS = {
@@ -656,7 +657,7 @@ function BudgetSheet({ prefs, setPref, onClose }) {
   </Sheet>;
 }
 
-function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, onLink }) {
+function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, onLink, onHunt }) {
   const sel = prefs.selectedCategories;
   const flip = (c) => { const n = sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c]; setPref({ selectedCategories: n.length === CAT_IDS.length ? [] : n }); };
   return <Sheet title="Search and categories" onClose={onClose}>
@@ -665,11 +666,51 @@ function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, 
     <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
       {CAT_IDS.map((c) => <button type="button" key={c} style={{ "--hue": CATS[c].hue }} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
     <p className="vf-fine">Counts show gadgets within your budget.</p>
+    <Btn icon={RefreshCw} onClick={onHunt}>Search the shops for new gadgets now</Btn>
     <Btn className="main" onClick={onClose}>Show {found} {found === 1 ? "gadget" : "gadgets"}</Btn>
   </Sheet>;
 }
 
 /* Finds what a video or page is about: the title comes from YouTube, more text only if asked for, and matching runs on the phone. */
+function HuntSheet({ catalog, hunt, first, prefs, hasKey, onHunt, onKey, onClose, onOpen, onShow }) {
+  const [setup, setSetup] = useState(null), [key, setKey] = useState(""), [bad, setBad] = useState("");
+  const busy = hunt && hunt.busy, name = (c) => (c ? CATS[c].label : "Everything");
+  const rows = ["", ...CAT_IDS].sort((a, b) => (b === first) - (a === first)), was = useMemo(() => Object.fromEntries(rows.map((c) => [c, shopsFor(catalog, c)])), [catalog]);
+  const tap = (c) => (hasKey ? onHunt(c) : setSetup(c));
+  const save = async () => { const k = readKey(key); if (!k) { setBad(keyProblem(key)); return; } setBad(""); setKey(""); await onKey(k); const c = setup; setSetup(null); onHunt(c, k); };
+  const found = hunt && !hunt.busy && hunt.found;
+  if (!PROJECT) return <Sheet title="Search now" onClose={onClose}><p>This works only in the app opened from its GitHub address.</p></Sheet>;
+  if (setup !== null) return <Sheet title={`Search ${name(setup)}`} onClose={onClose}>
+    <p>GitHub reads the shops for this app, so it has to know the search comes from you.</p>
+    <h4>One tap from now on</h4>
+    <ol className="vf-steps"><li><OutLink href={KEY_PAGE}>Open GitHub's key page</OutLink> and sign in.</li>
+      <li>Under Repository access, choose <b>Only select repositories</b>, then <b>{PROJECT.split("/")[1]}</b>.</li>
+      <li>Under Permissions, <b>Actions</b> must be <b>Read and write</b>. Add nothing else.</li>
+      <li>Tap <b>Generate token</b>, copy it and paste it here.</li></ol>
+    <label className="vf-field vf-key" htmlFor="vf-key">Key<input id="vf-key" type="password" autoComplete="off" spellCheck="false" placeholder="github_pat_…" value={key} onChange={(e) => { setKey(e.target.value); setBad(""); }} /></label>
+    {bad && <p className="vf-warn" role="alert">{bad}</p>}
+    <Btn icon={Search} className="main" disabled={!key.trim()} onClick={save}>Save and search {name(setup)}</Btn>
+    <p className="vf-fine">The key is kept on this phone and sent only to GitHub. It can start, stop and clear this project's jobs, but can't change its files or reach your other projects. Never share it. It lasts up to a year.</p>
+    <h4>Without a key</h4>
+    <p><OutLink href={RUN_PAGE}>Open the project on GitHub</OutLink>, tap <b>Run workflow</b>, choose <b>{name(setup)}</b> and confirm. New gadgets show up here a few minutes later.</p>
+    <Btn onClick={() => setSetup(null)}>Back</Btn>
+  </Sheet>;
+  return <Sheet title="Search now" onClose={onClose}>
+    <p>Reads the shops that sell a category again, for new gadgets and prices. It takes 2 to 4 minutes, and you can keep swiping.</p>
+    <div role="status" className="vf-find-out">{hunt && <p className={hunt.error ? "vf-warn" : "vf-heard"}>{hunt.text}</p>}</div>
+    {hunt && hunt.keyError && <Btn onClick={() => setSetup(hunt.cat)}>Enter a new key</Btn>}
+    {found && found.length > 0 && <><ul className="vf-wish">{found.slice(0, 30).map((i) => <li key={i.id}>
+      <button type="button" className="vf-thumb" aria-label={`Preview ${i.name}`} onClick={() => onOpen(i)}><Visual item={i} exportMode={prefs.externalImgMode} /></button>
+      <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} /></p><p className="vf-fine">{i.merchant}{fitsBudget(i, prefs) ? "" : ", above your budget"}</p></div>
+      <button type="button" className="vf-icon" aria-label={`Open ${i.name}`} onClick={() => onOpen(i)}><Icon as={Eye} size={18} /></button></li>)}</ul>
+      {found.length > 30 && <p className="vf-fine">And {found.length - 30} more in the feed.</p>}
+      <Btn className="main" onClick={() => onShow(hunt.cat)}>Swipe through {name(hunt.cat)}</Btn></>}
+    <ul className="vf-hunt">{rows.map((c) => <li key={c || "all"} style={c ? { "--hue": CATS[c].hue } : undefined}><Icon as={c ? CATS[c].icon : Globe} /><div><b>{name(c)}</b><small>{was[c].names.length} {was[c].names.length === 1 ? "shop" : "shops"}, checked {ago(new Date(was[c].oldest).toISOString())}</small></div>
+      <Btn aria-label={`Search ${name(c)} now`} disabled={!!busy} onClick={() => tap(c)}>{busy && hunt.cat === c ? "Searching…" : "Search"}</Btn></li>)}</ul>
+    {hasKey && <Btn icon={Trash2} onClick={() => onKey(null)}>Remove the GitHub key</Btn>}
+    <p className="vf-fine">Shops release a few products a day, so a search often finds only new prices.</p>
+  </Sheet>;
+}
 function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor }) {
   const index = useMemo(() => buildIndex(items), [items]);
   const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
@@ -912,7 +953,7 @@ function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, o
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no account, no tracking and no AI service. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so export the wishlist now and then.</p>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking and no AI service. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so export the wishlist now and then.</p>
   </Sheet>;
 }
 const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -1145,6 +1186,37 @@ export default function VoltFlow() {
     document.addEventListener("visibilitychange", back); window.addEventListener("online", online);
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("online", online); };
   }, [loadCatalog]);
+  /* Search now: starts the shop search on GitHub, waits for it, then compares the new catalog with the old one. */
+  const [hunt, setHunt] = useState(null), [ghKey, setGhKey] = useState(null), huntRun = useRef(0), catalogNow = useRef(null);
+  catalogNow.current = catalog;
+  useEffect(() => { loadKey(KEYS.github).then((r) => setGhKey(readKey(r.value || ""))); return () => { huntRun.current++; }; }, []);
+  const saveGhKey = async (k) => { setGhKey(k); if (!(await saveKey(KEYS.github, k))) toast("The key couldn't be saved, so it works only until you close the app."); else if (!k) toast("Key removed from this phone. Delete it on GitHub too if you no longer need it."); };
+  const startSearch = async (cat, fresh) => {
+    const key = fresh || ghKey, before = catalogNow.current, label = cat ? CATS[cat].label : "Everything", me = ++huntRun.current, live = () => huntRun.current === me;
+    const say = (o) => live() && setHunt({ cat, ...o }), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const { oldest } = shopsFor(before, cat), began = Date.now();
+    if (began - oldest < RECENT_MS) { say({ text: `Those shops were read ${ago(new Date(oldest).toISOString())}. Try again in ${Math.max(1, Math.ceil((RECENT_MS - began + oldest) / 60e3))} min.` }); return; }
+    say({ busy: true, text: `Asking GitHub to search ${label}…` });
+    try {
+      await startHunt(key, label);
+      let state = null, misses = 0;
+      while (live() && Date.now() - began < 12 * 60e3 && state !== "done") {
+        await wait(8000); if (!live()) return;
+        try { state = await huntProgress(key, began); misses = 0; } catch (e) { if (e.key || ++misses > 5) throw e; }
+        if (state === "failed") throw new Error("The search failed on GitHub. Your gadgets are unchanged. Try again later.");
+        if (state === "running") say({ busy: true, text: `Reading the shops for ${label}…` });
+      }
+      let c = null;
+      for (let n = 0; live() && state === "done" && n < 12; n++) { try { c = await fetchCatalog(); } catch { c = null; } if (c && !c.saved && c.generatedAt !== before.generatedAt) break; c = null; await wait(5000); }
+      if (!live()) return;
+      if (!c) { say({ text: "The search is taking longer than usual. New gadgets will show up by themselves." }); return; }
+      const had = new Set(before.items.flatMap((i) => [i.id, i.name.toLowerCase()])), found = c.items.filter((i) => !had.has(i.id) && !had.has(i.name.toLowerCase()) && (!cat || i.category === cat));
+      lastLoad.current = Date.now(); setCatalog(c);
+      const text = found.length ? `${found.length} new ${cat ? label + " " : ""}${found.length === 1 ? "gadget" : "gadgets"} found.` : `Nothing new in ${cat ? label : "the shops"} right now. Prices and stock are up to date.`;
+      say({ text, found });
+      if (!latest.current.sheet || latest.current.sheet.type !== "hunt") toast(text, found.length ? { label: "See them", run: () => setSheet({ type: "hunt" }) } : undefined);
+    } catch (e) { say({ error: true, keyError: !!e.key, text: e.message }); if (!latest.current.sheet || latest.current.sheet.type !== "hunt") toast(e.message); }
+  };
   const hydrated = storage !== "loading";   // the taste is loaded in the same step, so the first feed already follows it
   /* Fresh order without loop copies. The card being read stays on screen, at the top. */
   const rebuild = () => {
@@ -1188,7 +1260,7 @@ export default function VoltFlow() {
     const g = groupOf(current, prefs), pricier = raiseTo && prefs.selectedCategories.length ? { label: `More ${catText} up to ${cap(raiseTo)}`, run: () => { jumpTop(); setPref({ maxPrice: raiseTo }); } } : undefined;
     const upTo = prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`, what = prefs.selectedCategories.length ? `${catText} gadget` : "gadget";
     if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`${fitCount ? `You've seen every new ${what}${upTo}` : `No ${what}${upTo}`}. Next: pricier ones, marked.`, { label: "Keep to my budget", run: () => { jumpTop(); setPref({ stretch: false }); } }); }
-    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before; the shops are searched again every two hours.`, prefs.stretch ? undefined : pricier); }
+    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before; the shops are searched again every two hours.`, prefs.stretch ? { label: "Search now", run: () => setSheet({ type: "hunt", first: prefs.selectedCategories[0] }) } : pricier); }
   }, [current, toast]);
   /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
      Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
@@ -1308,8 +1380,9 @@ export default function VoltFlow() {
     {sheet.type === "preview" && <PreviewSheet key={sheet.item.id} item={sheet.item} saved={savedById.get(sheet.item.id)} prefs={prefs} onClose={close} onWish={wish} onPhoto={setPhoto}
       onSimilar={findSimilar} comparing={extra.compare.includes(sheet.item.id)} onCompare={compare} onList={() => push({ type: "list", id: sheet.item.id })} />}
     {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
-    {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
+    {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onHunt={() => setSheet({ type: "hunt" })} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
     {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); closeAll(); }} />}
+    {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} prefs={prefs} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref({ selectedCategories: [] }); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
@@ -1412,7 +1485,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
-.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
 .vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}

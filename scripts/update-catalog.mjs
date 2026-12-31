@@ -237,9 +237,16 @@ try {
   rates = { EUR: 1, USD: r.USD, GBP: r.GBP }; ratesDate = (xml.match(/time='([\d-]+)'/) || [])[1];
 } catch (e) { if (!rates) throw e; console.warn("ECB rates unavailable, keeping the previous ones:", e.message); }
 
+/* A search started by hand can be for one category: then only the shops that sell it are read. Any read in the last ten minutes are left alone. */
+const ONE = { "Cool Tech": "cool_tech", "ESP32": "esp32", "LoRa / RF": "lora_rf", "Earphones": "audio", "Arduino / Pico": "arduino_pico", "Displays / HID": "displays_hid", "Sensors / Tools": "tools_robotics" }[process.env.CATEGORY];
+const byHand = !!process.env.CATEGORY, sells = new Set(old.items.filter((i) => i.category === ONE).map((i) => i.merchant));
+const due = SHOPS.filter((s) => (!ONE || sells.has(s.name)) && !(byHand && Date.now() - Date.parse((old.shops[s.name] || {}).checkedAt) < 10 * 60e3));
+if (!due.length) { console.log("Those shops were read minutes ago; nothing to do."); process.exit(0); }
+console.log(`Reading ${due.length} of ${SHOPS.length} shops`);
 const now = new Date().toISOString(), shops = {};
 /* Most shops share one host, so only a few are read at a time. The biggest one starts first. */
 const queue = [...SHOPS].sort((a, b) => (b.name === "The Pi Hut") - (a.name === "The Pi Hut")), read = async (s) => {
+  if (!due.includes(s)) { const k = old.items.filter((i) => i.merchant === s.name); if (old.shops[s.name]) shops[s.name] = old.shops[s.name]; return k; }
   try { const k = await readShop(s, rates); shops[s.name] = { checkedAt: now, count: k.length }; return k; }
   catch (e) { // one shop failing never empties the feed: its last good items stay, with their old date
     const k = old.items.filter((i) => i.merchant === s.name); console.warn(`${s.name} failed (${e.message}); keeping ${k.length} earlier items`);
@@ -247,7 +254,7 @@ const queue = [...SHOPS].sort((a, b) => (b.name === "The Pi Hut") - (a.name === 
   }
 }, parts = [];
 await Promise.all(Array.from({ length: 5 }, async () => { while (queue.length) parts.push(await read(queue.shift())); }));
-if (Object.values(shops).every((s) => s.error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
+if (due.every((s) => shops[s.name].error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
 const VARIANT = /\b(black|white|cool white|warm white|red|blue|green|yellow|pink|purple|gr[ea]y|silver|gold|orange|clear|transparent|cherry|titanium|beige|brown|nero|nera|bianc[oa]( (caldo|freddo))?|ross[oa]|blu|verde|giall[oa]|rosa|viola|arancione|grigi[oa]|iso(-\w+)?|ansi|layout|german|french|spanish|italian|nordic|swiss|uk|limited|special|edition|versione?|led|leds|only)\b/g;
 /* One product sold by several shops appears once: the EU shop's listing if there is one, otherwise the cheapest. */
 const GENERIC = /^(\d+(\.\d+)?mm|\d+(dd|ba|est|bc)\S*|in-?ears?|iems?|earphones?|headphones?|earbuds?|headsets?|hi-?fi|hi-?res|dynamic|planar|driver|drivers|dual|triple|three|two|single|balanced|portable|usb|dac\S*|amp|desktop|bluetooth|wireless|flagship|universal|wired|open-?back|closed?-?back|over-?ear|hybrid|audio|with|fully|decoder|high|hybrids?|magnetic|electrostatic|monitor|music|\W+)$/i;
@@ -277,5 +284,5 @@ for (const i of parts.flat().map(tidy).filter(Boolean).sort((a, b) => better(a) 
 }
 for (const i of variants) if (!/cheapest version/.test(i.caveat)) i.caveat = clip(`Also sold in other versions. ${i.caveat}`, 190);
 console.log("Merged", merged.length, "duplicates"); if (process.env.SHOW_MERGED) console.log(merged.filter((_, n) => n % 9 === 0).join("\n"));
-fs.writeFileSync(OUT, `{"version":1,"generatedAt":${JSON.stringify(now)},"ratesDate":${JSON.stringify(ratesDate)},"rates":${JSON.stringify(rates)},"shops":${JSON.stringify(shops)},"items":[\n${items.map((i) => JSON.stringify(i)).join(",\n")}\n]}\n`);
+fs.writeFileSync(OUT, `{"version":1,"generatedAt":${JSON.stringify(now)},"fullAt":${JSON.stringify(due.length === SHOPS.length ? now : old.fullAt || old.generatedAt || now)},"ratesDate":${JSON.stringify(ratesDate)},"rates":${JSON.stringify(rates)},"shops":${JSON.stringify(shops)},"items":[\n${items.map((i) => JSON.stringify(i)).join(",\n")}\n]}\n`);
 console.log("Wrote", items.length, "items");

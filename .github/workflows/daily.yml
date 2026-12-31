@@ -4,6 +4,12 @@ on:
     # GitHub can start scheduled jobs late or drop them, so it gets two chances an hour; "due" below keeps the search to every two hours.
     - cron: "13,43 * * * *"
   workflow_dispatch:
+    inputs:
+      category:
+        description: What to search
+        type: choice
+        default: Everything
+        options: [Everything, Cool Tech, ESP32, LoRa / RF, Earphones, Arduino / Pico, Displays / HID, Sensors / Tools]
   push:
     branches: [main]
 
@@ -25,12 +31,13 @@ jobs:
         run: |
           read=yes
           case "$EVENT" in
-            schedule) node -e 'const c=JSON.parse(require("fs").readFileSync("public/catalog.json","utf8")); process.exit(Date.now()-Date.parse(c.generatedAt)<110*60000?0:1)' && read=no ;;
+            schedule) node -e 'const c=JSON.parse(require("fs").readFileSync("public/catalog.json","utf8")); process.exit(Date.now()-Date.parse(c.fullAt||c.generatedAt)<110*60000?0:1)' && read=no ;;
             push) git diff --quiet HEAD^ HEAD -- scripts/update-catalog.mjs scripts/tidy.mjs .github && read=no ;;
           esac
           echo "read=$read" | tee -a "$GITHUB_OUTPUT"
       - name: Read shop feeds
         if: steps.due.outputs.read == 'yes'
+        env: { CATEGORY: "${{ inputs.category }}" }
         run: node scripts/update-catalog.mjs
       - name: Save the catalog
         if: steps.due.outputs.read == 'yes'
