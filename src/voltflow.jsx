@@ -2,12 +2,12 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import {
   Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
   ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
-  Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff,
+  Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff, History, Undo2,
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited } from "./cite.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, progress as huntProgress, shopsFor } from "./hunt.js";
-import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "./explore.js";
+import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
 const MAX_SEEN = 8000;
@@ -25,9 +25,11 @@ const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 
 const PRESETS = [10, 20, 35, 60, 100, 200];
 const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto" };   // github: the key for Search now, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
+const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
+const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
 const MAX_COMPARE = 3, MAX_LISTS = 30;
 const DEFAULT_PREFS = {
-  maxPrice: 60, includeEuFees: true, vatMode: "full", stretch: true, autoSearch: true, selectedCategories: [],
+  maxPrice: 60, includeEuFees: true, vatMode: "full", stretch: true, autoSearch: true, selectedCategories: [], euOnly: false, saleOnly: false, newOnly: false, earKinds: [],
   externalImgMode: true,
 };
 
@@ -112,9 +114,10 @@ function validatePrefs(p) {
   if (!p || typeof p !== "object") return null;
   const out = { ...DEFAULT_PREFS };
   if (p.maxPrice === null || (Number.isFinite(p.maxPrice) && p.maxPrice > 0)) out.maxPrice = p.maxPrice;
-  for (const k of ["includeEuFees", "externalImgMode", "stretch", "autoSearch"]) if (typeof p[k] === "boolean") out[k] = p[k];
+  for (const k of ["includeEuFees", "externalImgMode", "stretch", "autoSearch", "euOnly", "saleOnly", "newOnly"]) if (typeof p[k] === "boolean") out[k] = p[k];
   if (p.vatMode === "duty" || p.vatMode === "full") out.vatMode = p.vatMode;
   if (Array.isArray(p.selectedCategories)) out.selectedCategories = p.selectedCategories.filter((c) => CATS[c]);
+  out.earKinds = strings(p.earKinds).filter((k) => EAR_KINDS.includes(k));
   return out;
 }
 function validateExtra(e) {
@@ -601,7 +604,7 @@ const Card = React.memo(function Card({ item, prefs, saved, comparing, photo, wi
       <button type="button" aria-label="Open quick preview" onClick={() => on.preview(item)}><Icon as={Eye} size={24} /><small>Preview</small></button>
       <button type="button" aria-label="Not interested, hide this" onClick={() => on.skip(item)}><Icon as={X} size={24} /><small>Skip</small></button>
       <button type="button" className={comparing ? "picked" : ""} aria-pressed={comparing} aria-label={comparing ? "Take out of the comparison" : "Add to the comparison"} onClick={() => on.compare(item)}><Icon as={Scale} size={22} /><small>Compare</small></button>
-      <button type="button" aria-label="Copy product link" onClick={() => on.share(item)}><Icon as={Share2} size={22} /><small>Copy</small></button>
+      <button type="button" aria-label={CAN_SHARE ? "Share product link" : "Copy product link"} onClick={() => on.share(item)}><Icon as={Share2} size={22} /><small>{CAN_SHARE ? "Share" : "Copy"}</small></button>
       <div className="vf-nav"><button type="button" aria-label="Previous card" disabled={index === 0} onClick={() => on.move(-1)}><Icon as={ChevronUp} /></button><button type="button" aria-label="Next card" onClick={() => on.move(1)}><Icon as={ChevronDown} /></button></div>
     </div>
   </article>;
@@ -666,7 +669,11 @@ function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, 
     <Btn icon={Link2} onClick={() => onLink(firstUrl(query) ? query : "")}>Find a gadget from a video or link</Btn>
     <div className="vf-cats"><button type="button" aria-pressed={!sel.length} onClick={() => setPref({ selectedCategories: [] })}><Icon as={Globe} />All<small>{Object.values(counts).reduce((a, b) => a + b, 0)}</small></button>
       {CAT_IDS.map((c) => <button type="button" key={c} style={{ "--hue": CATS[c].hue }} aria-pressed={sel.includes(c)} onClick={() => flip(c)}><Icon as={CATS[c].icon} />{CATS[c].label}<small>{counts[c] || 0}</small></button>)}</div>
-    <p className="vf-fine">Counts show gadgets within your budget.</p>
+    <p className="vf-fine">Counts show gadgets within your budget{filtersOn(prefs) ? " and filters" : ""}.</p>
+    <h4>Show only</h4>
+    <div className="vf-pick words">{[["euOnly", "No import fees"], ["saleOnly", "On sale"], ["newOnly", "New in shop"]].map(([k, l]) => <button type="button" key={k} aria-pressed={prefs[k]} onClick={() => setPref({ [k]: !prefs[k] })}>{l}</button>)}</div>
+    {sel.includes("audio") && <><h4>Type of earphones</h4><div className="vf-pick words">{EAR_KINDS.map((k) => <button type="button" key={k} aria-pressed={prefs.earKinds.includes(k)} onClick={() => setPref({ earKinds: prefs.earKinds.includes(k) ? prefs.earKinds.filter((x) => x !== k) : [...prefs.earKinds, k] })}>{k}</button>)}</div></>}
+    {(filtersOn(prefs) > 0 || sel.length > 0) && <Btn icon={X} onClick={() => setPref(SHOW_ALL)}>Clear all filters</Btn>}
     <Btn icon={RefreshCw} onClick={onHunt}>Search the shops for new gadgets now</Btn>
     <Btn className="main" onClick={onClose}>Show {found} {found === 1 ? "gadget" : "gadgets"}</Btn>
   </Sheet>;
@@ -791,6 +798,8 @@ function ExploreSheet({ compared, saved, lists, go, onClose }) {
     [ShoppingBasket, 158, "Smart basket", saved ? "Your wishlist as orders, shop by shop" : "Save a few gadgets first", { type: "wishlist", view: "shops" }],
     [Sparkles, 268, "Your taste", "See it, and steer the feed", { type: "taste" }],
     [Link2, 18, "From link", "Find what a video or page shows", { type: "link", first: "" }],
+    [History, 220, "Recently seen", "Go back to a card you swiped past", { type: "seen" }],
+    [Info, 90, "How it works", "The buttons, prices and filters", { type: "help" }],
   ];
   return <Sheet title="Explore" onClose={onClose}>
     <div className="vf-tiles">{tiles.map(([icon, hue, name, hint, next]) => <button type="button" key={name} style={{ "--hue": hue }} onClick={() => go(next)}><Icon as={icon} size={24} /><b>{name}</b><small>{hint}</small></button>)}</div>
@@ -910,13 +919,14 @@ function Basket({ list, prefs, extra, setExtra, pool, onOpen, onShop }) {
   </>;
 }
 
-function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onClose, onOpen, onDelete, onNote, onImport, toast, onCompare, onPickList, onSetList, onAddList, onRename, onRemove, onShop }) {
+const readText = (f, done, toast) => { if (f.size > 40e6) { toast("That file is too big to come from Voltflow."); return; } const fr = new FileReader(); fr.onload = () => done(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
+function WishSheet({ list: all, gone, lists, start, prefs, extra, setExtra, pool, onClose, onOpen, onDelete, onNote, onImport, toast, onCompare, onPickList, onSetList, onAddList, onRename, onRemove, onShop }) {
   const [view, setView] = useState(start.view || "items"), [picked, setPicked] = useState(null), [making, setMaking] = useState(false), [naming, setNaming] = useState(null);
   const name = lists.includes(picked) ? picked : null, list = name ? all.filter((i) => i.list === name) : all, others = name ? all.filter((i) => i.list !== name) : [];
   const sum = list.reduce((a, i) => { const l = landed(i, prefs.includeEuFees); return { b: a.b + i.priceEur, lo: a.lo + l.low, hi: a.hi + l.high, t: a.t || l.kind === "tariff" }; }, { b: 0, lo: 0, hi: 0, t: false });
   const json = () => JSON.stringify({ app: "voltflow", version: 1, exportedAt: new Date().toISOString(), items: list }, null, 2);
   const save = async (name, text, mime) => { try { await saveFile(name, text, mime); } catch { toast("The file wasn't saved. Try Copy JSON instead."); } };
-  const read = (f) => { if (f.size > 12e6) { toast("That file is too big to be a Voltflow wishlist."); return; } const fr = new FileReader(); fr.onload = () => onImport(String(fr.result)); fr.onerror = () => toast("That file couldn't be read."); fr.readAsText(f); };
+  const read = (f) => readText(f, onImport, toast);
   const choose = (l) => { setPicked(l); setMaking(false); setNaming(null); };
   return <Sheet title={`Wishlist (${all.length})`} onClose={onClose}>
     {all.length > 0 && <>
@@ -936,6 +946,7 @@ function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onCl
       <Thumb item={i} prefs={prefs} onOpen={onOpen} />
       <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} />{over && <em>Over Budget</em>}</p>
         {i.priceEur !== i.savedPrice && <p className={i.priceEur < i.savedPrice ? "vf-down" : "vf-up"}>{i.priceEur < i.savedPrice ? "Down" : "Up"} {eur(Math.abs(i.savedPrice - i.priceEur))} since you saved it</p>}
+        {gone(i) && <p className="vf-up">No longer in the shop's list. It may be sold out.</p>}
         <OutLink href={i.url}>{i.merchant}</OutLink>
         <div className="vf-acts"><button type="button" aria-label={i.list ? `List of ${i.name}: ${i.list}` : `Add ${i.name} to a list`} onClick={() => onPickList(i.id)}><Icon as={Folder} size={15} />{i.list || "Add to list"}</button><button type="button" aria-pressed={on} aria-label={`Compare ${i.name}`} onClick={() => onCompare(i)}><Icon as={on ? Check : Scale} size={15} />Compare</button></div>
         <textarea rows="1" aria-label={`Note for ${i.name}`} placeholder="Add a note" maxLength={1000} value={i.note} onChange={(e) => onNote(i.id, e.target.value)} /></div>
@@ -948,9 +959,12 @@ function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onCl
   </Sheet>;
 }
 
-function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seenCount, install, onReset, onRefresh, onClose }) {
+function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seenCount, install, update, onReset, onRefresh, onBackup, onRestore, onWipe, onHelp, toast, onClose }) {
+  const [sure, setSure] = useState(false), [build, setBuild] = useState("");
+  useEffect(() => { try { caches.keys().then((k) => setBuild((k.filter((x) => x.startsWith("voltflow-shell-")).pop() || "").slice(15, 22))).catch(() => {}); } catch { /* no caches here */ } }, []);
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   return <Sheet title="Settings" onClose={onClose}>
+    {update && <div className="vf-install"><b>A new version is ready</b><Btn icon={RefreshCw} className="main" onClick={() => window.location.reload()}>Update Voltflow</Btn></div>}
     {!isInstalled() && <div className="vf-install"><b>Put Voltflow on your home screen</b>
       {install ? <Btn icon={Download} className="main" onClick={install}>Install app</Btn> : <p>{ios ? "In Safari, tap Share, then Add to Home Screen." : "In your browser's menu, choose Install app or Add to Home screen."}</p>}</div>}
     <Toggle on={prefs.externalImgMode} onChange={(v) => setPref({ externalImgMode: v })} label="Shop photos" hint="Loaded from the shops' image server. Off shows drawings only and uses less data." />
@@ -959,11 +973,43 @@ function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seen
     <h4>Catalog</h4>
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
+    <h4>Backup</h4>
+    <p className="vf-fine">One file with your wishlist, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub key.</p>
+    <div className="vf-row"><Btn icon={Download} onClick={onBackup}>Save a backup</Btn><label className="vf-btn"><Icon as={Upload} size={17} />Restore a backup<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readText(f, onRestore, toast); }} /></label></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking and no AI service. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so export the wishlist now and then.</p>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking and no AI service. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
+    {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, lists, notes, settings and GitHub key from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
+    <Btn icon={Info} onClick={onHelp}>How Voltflow works</Btn>
+    {build && <p className="vf-fine">Version {build}</p>}
   </Sheet>;
 }
 const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+/* What was swiped past, newest first, and what was skipped. */
+function SeenSheet({ recent, hidden, prefs, savedById, onClose, onOpen, onWish, onRestore }) {
+  const [view, setView] = useState("recent"), [list] = useState(recent), rows = view === "recent" ? list : hidden;
+  return <Sheet title="Recently seen" onClose={onClose}>
+    <div className="vf-seg wide" role="group" aria-label="View">{[["recent", "Swiped past"], ["hidden", `Skipped (${hidden.length})`]].map(([v, l]) => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l}</button>)}</div>
+    {!rows.length && <p className="vf-empty">{view === "recent" ? "Cards you swipe past are kept here, so you can go back to them." : "Gadgets you skip are kept here, in case you change your mind."}</p>}
+    <ul className="vf-wish">{rows.map((i) => { const saved = savedById.has(i.id); return <li key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} />
+      <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} /></p><OutLink href={i.url}>{i.merchant}</OutLink></div>
+      {view === "recent" ? <button type="button" className={"vf-icon" + (saved ? " saved" : "")} aria-pressed={saved} aria-label={saved ? `Remove ${i.name} from wishlist` : `Save ${i.name}`} onClick={() => onWish(i)}><Icon as={Heart} size={18} fill={saved ? "currentColor" : "none"} /></button>
+        : <button type="button" className="vf-icon" aria-label={`Show ${i.name} again`} onClick={() => onRestore(i)}><Icon as={Undo2} size={18} /></button>}</li>; })}</ul>
+  </Sheet>;
+}
+const HELP = [
+  [ChevronUp, "Swipe", "Swipe up for the next gadget and down to go back. New ones come first, and it never runs out."],
+  [Heart, "Save", "Tap the heart, or double tap the picture. Your wishlist tells you when a price drops or a gadget leaves the shop's list."],
+  [X, "Skip", "Hides a gadget and shows fewer like it. Undo it from Explore, Recently seen."],
+  [Sliders, "Budget", "The green button at the top sets the most you want to pay, with Italian import costs counted in."],
+  [Filter, "Categories and filters", "Pick what you want to see: one category, no import fees, on sale or new in shop."],
+  [Globe, "Landed price", "For shops outside the EU, the yellow price is an estimate of what you pay in total. Shipping is extra, and the shop's page has the final price."],
+  [Link2, "From link", "Paste a video or page link, or share it to Voltflow, to find the gadgets it mentions."],
+  [Scale, "Compare", "Pick two or three gadgets to see them side by side."],
+  [RefreshCw, "New gadgets", "Set up the search in Settings once, and the shops are searched when you open the app."],
+  [Download, "Keep a copy", "Everything is stored only on this phone. Save a backup from Settings now and then."],
+];
+const HelpSheet = ({ onClose }) => <Sheet title="How Voltflow works" onClose={onClose}><ul className="vf-help">{HELP.map(([icon, t, d]) => <li key={t}><Icon as={icon} size={22} /><div><b>{t}</b><p>{d}</p></div></li>)}</ul><Btn className="main" onClick={onClose}>Got it</Btn></Sheet>;
 
 /* The feed can hold one gadget several times once it loops: `slot` tells those copies apart. */
 const slotOf = (i) => i.slot || i.id;
@@ -971,7 +1017,11 @@ const stackOf = (s) => (s ? [...stackOf(s.back), s] : []);
 const depthOf = (s) => (s ? 1 + depthOf(s.back) : 0);
 const LOOP_MIN = 2;   // a single item, and searches, end instead of looping
 const fitsBudget = (i, p) => p.maxPrice === null || effectiveMaxPrice(i, p.includeEuFees, p.vatMode) <= p.maxPrice;
-const inPicked = (i, p) => !p.selectedCategories.length || p.selectedCategories.includes(i.category);
+const isFresh = (i) => { const d = daysOld(i.launched); return d !== null && d <= NEW_DAYS; };
+const kindsOn = (p) => p.earKinds.length > 0 && p.selectedCategories.includes("audio");   // types of earphones only count while Earphones is picked
+const passes = (i, p) => (!p.euOnly || i.originZone !== "non_eu") && (!p.saleOnly || saleOf(i) > 0) && (!p.newOnly || isFresh(i)) && (!kindsOn(p) || i.category !== "audio" || p.earKinds.includes(earKind(i)));
+const filtersOn = (p) => p.euOnly + p.saleOnly + p.newOnly + kindsOn(p);
+const inPicked = (i, p) => (!p.selectedCategories.length || p.selectedCategories.includes(i.category)) && passes(i, p);
 
 /* Feed order: 0 new and within budget, 1 new but above budget (marked, cheapest range first), 3 seen on an earlier visit, 4 repeats.
    Only the picked categories count: a category never hands over to another one. */
@@ -1009,7 +1059,7 @@ export default function VoltFlow() {
       if (dismissed.has(it.id) || (it.slot && q.length)) continue;
       if (q.length) { const h = haystack(it); if (!q.every((w) => h.includes(w))) continue; }
       const fits = fitsBudget(it, prefs);
-      if (fits && !it.slot) cnt[it.category] = (cnt[it.category] || 0) + 1;
+      if (fits && !it.slot && passes(it, prefs)) cnt[it.category] = (cnt[it.category] || 0) + 1;
       if (fits && inPicked(it, prefs) && !it.slot) own++;
       const g = q.length ? 0 : groupOf(it, prefs);
       if ((fits || (!q.length && (g === 1 || g === 4))) && g >= 0 && inPicked(it, prefs)) groups[g].push(it);
@@ -1027,10 +1077,16 @@ export default function VoltFlow() {
   const hiddenKey = extra.hidden.join("|"), tasteKey = JSON.stringify([extra.cats, extra.more, extra.hidden]);
   const pool = useMemo(() => { const h = new Set(extra.hidden); return !catalog ? [] : h.size ? catalog.items.filter((i) => !h.has(i.brand)) : catalog.items; }, [catalog, hiddenKey]);
   const { lists, compared } = latest.current;
+  const listed = useMemo(() => new Set(catalog ? catalog.items.map((i) => i.id) : []), [catalog]);
+  const gone = (i) => !!catalog && !!catalog.shops[i.merchant] && !listed.has(i.id);
   const setExtra = useCallback((p) => { touchedExtra.current = true; setExtraRaw((c) => ({ ...c, ...(typeof p === "function" ? p(c) : p) })); }, []);
 
   const toast = useCallback((msg, action) => setToast({ msg, action, id: Date.now() + Math.random() }), []);
-  useEffect(() => { if (!toastMsg) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); }, [toastMsg]);
+  useEffect(() => { if (!toastMsg) return; const t = setTimeout(() => setToast(null), toastMsg.ms || 5000); return () => clearTimeout(t); }, [toastMsg]);
+  /* Messages nobody asked for wait until the current one is gone. */
+  const waiting = useRef([]), talking = useRef(false);
+  const later = useCallback((msg, action, ms = 7000) => { const m = { msg, action, ms, id: Date.now() + Math.random() }; if (talking.current) waiting.current.push(m); else { talking.current = true; setToast(m); } }, []);
+  useEffect(() => { talking.current = !!toastMsg; if (!toastMsg && waiting.current.length) { talking.current = true; setToast(waiting.current.shift()); } }, [toastMsg]);
   const setPref = useCallback((p) => {
     touched.current = true;
     setPrefs((c) => ({ ...c, ...p }));
@@ -1157,21 +1213,44 @@ export default function VoltFlow() {
     setSeen((s) => ({ ...s, dismissed: [...s.dismissed, item.id].slice(-MAX_SEEN), tags: [...s.tags, tag].slice(-60) }));
     toast("Hidden. You'll see less like it.", { label: "Undo", run: () => { activeId.current = slotOf(item); setSeen((s) => ({ ...s, dismissed: s.dismissed.filter((x) => x !== item.id), tags: s.tags.filter((x, i, a) => i !== a.lastIndexOf(tag)) })); } });
   }, [toast]);
-  const share = useCallback(async (item) => toast((await copyText(item.url)) ? "Product link copied" : "Copying is blocked here. Open the shop link instead."), [toast]);
+  const share = useCallback(async (item) => {
+    if (CAN_SHARE) { try { await navigator.share({ title: item.name, text: `${item.name}, ${eur(item.priceEur)}`, url: item.url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+    toast((await copyText(item.url)) ? "Product link copied" : "Copying is blocked here. Open the shop link instead.");
+  }, [toast]);
   const preview = useCallback((item) => setSheet({ type: "preview", item }), []);
   const cardActions = useMemo(() => ({ wish, skip, share, preview, move, compare }), [wish, skip, share, preview, move, compare]);
   const setPhoto = async (item, file) => {
     try { const photo = file ? await shrinkPhoto(file) : null; setWishlist((w) => w.map((x) => (x.id === item.id ? { ...x, photo } : x))); }
     catch { toast("That image couldn't be opened."); }
   };
+  const unhide = (item) => { const tag = item.category + item.brand; setSeen((s) => ({ ...s, dismissed: s.dismissed.filter((x) => x !== item.id), tags: s.tags.filter((x, i, a) => i !== a.lastIndexOf(tag)) })); toast("It can show up in the feed again."); };
+  const recentOnes = () => [...new Set([...trail.current].reverse().concat([...withNoted(seen).keys].reverse()))].filter((id) => !dismissed.has(id)).map((id) => byId.get(id)).filter(Boolean).slice(0, 100);
+  const hiddenOnes = () => [...seen.dismissed].reverse().map((id) => byId.get(id)).filter(Boolean).slice(0, 200);
+  /* Everything but the GitHub key. */
+  const backup = async () => {
+    const text = JSON.stringify({ app: "voltflow", version: 2, backup: true, exportedAt: new Date().toISOString(), items: wishlist, prefs, extra, seen: withNoted(seen) });
+    try { await saveFile(`voltflow-backup-${new Date().toISOString().slice(0, 10)}.json`, text, "application/json"); toast("Backup saved to your downloads."); } catch { toast("The backup couldn't be saved here."); }
+  };
+  const wipe = async () => {
+    Object.values(timers.current).forEach(clearTimeout); pending.current = {}; writable.current = {}; huntRun.current++;
+    try { for (const k of Object.values(KEYS)) await window.storage.delete(k, false); } catch { toast("Your data couldn't be deleted here."); return; }
+    window.location.reload();
+  };
   const importJson = (text) => {
     let raw; try { raw = JSON.parse(text); } catch { toast("That file isn't valid JSON."); return; }
     const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.items) ? raw.items : null;
     if (!arr) { toast("No wishlist found in that file."); return; }
     if (arr.length > 2000) { toast("That file has more than 2,000 gadgets, so it wasn't imported."); return; }
+    if (raw.backup) {
+      const vp = validatePrefs(raw.prefs), vx = validateExtra(raw.extra), sv = raw.seen && typeof raw.seen === "object" ? raw.seen : {};
+      if (vp) setPref(vp);
+      setExtra((c) => ({ ...vx, lists: [...new Set([...c.lists, ...vx.lists])].slice(0, MAX_LISTS) }));
+      setSeen((c) => ({ keys: [...new Set([...strings(sv.keys), ...c.keys])].slice(-MAX_SEEN), dismissed: [...new Set([...strings(sv.dismissed), ...c.dismissed])].slice(-MAX_SEEN), tags: [...strings(sv.tags), ...c.tags].slice(-60) }));
+    }
     const good = arr.map(validateSaved).filter(Boolean), have = new Set(latest.current.wishlist.map((w) => w.id));
     const fresh = good.filter((g) => !have.has(g.id) && have.add(g.id));
     setWishlist((w) => [...w, ...fresh]);
+    if (raw.backup) { toast(`Backup restored. ${fresh.length} ${fresh.length === 1 ? "gadget" : "gadgets"} added to your wishlist.`); return; }
     toast(`${fresh.length} added, ${good.length - fresh.length} already saved, ${arr.length - good.length} not valid`);
   };
 
@@ -1238,7 +1317,7 @@ export default function VoltFlow() {
     const was = (await loadKey(KEYS.auto)).value || {}, now = Date.now(), ago = now - Number(was.at || 0);
     if (hunting.current) return;
     if (!ghKey) {
-      if (!was.told) { saveKey(KEYS.auto, { ...was, told: true }); toast("Voltflow can look for new gadgets each time you open it.", { label: "Set it up", run: () => setSheet({ type: "hunt", setup: "" }) }); }
+      if (!was.told && !firstRun.current) { saveKey(KEYS.auto, { ...was, told: true }); later("Voltflow can look for new gadgets each time you open it.", { label: "Set it up", run: () => setSheet({ type: "hunt", setup: "" }) }); }
       return;
     }
     if (ago >= 0 && ago < AUTO_RETRY_MS) return;
@@ -1266,13 +1345,15 @@ export default function VoltFlow() {
     rebuild();
     /* Saved items pick up today's price but remember the one they were saved at. */
     const now = new Map(catalog.items.map((i) => [i.id, i]));
+    const cheaper = latest.current.wishlist.filter((x) => { const n = now.get(x.id), d = n ? x.priceEur - n.priceEur : 0; return d >= 0.5 && d >= x.priceEur * 0.03; });
+    if (cheaper.length) later(cheaper.length === 1 ? `${clip(cheaper[0].name, 40)} is now ${eur(now.get(cheaper[0].id).priceEur)}, down from ${eur(cheaper[0].priceEur)}.` : `${cheaper.length} saved gadgets got cheaper.`, { label: "See wishlist", run: () => setSheet({ type: "wishlist" }) });
     setWishlist((list) => list.map((x) => { const n = now.get(x.id); return n ? { ...n, savedPrice: x.savedPrice, savedAt: x.savedAt, note: x.note, list: x.list, photo: x.photo } : x; }));
   }, [catalog, hydrated, salt]);
   const lastTaste = useRef(tasteKey);
   useEffect(() => { if (lastTaste.current === tasteKey) return; lastTaste.current = tasteKey; if (catalog && hydrated) rebuild(); }, [tasteKey]);
   /* Changed limits apply to everything, so a feed that has looped starts over with them. */
-  const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode, prefs.stretch]);
-  const catKey = prefs.selectedCategories.join(), lastCats = useRef(catKey);
+  const limits = JSON.stringify([prefs.maxPrice, prefs.selectedCategories, prefs.includeEuFees, prefs.vatMode, prefs.stretch, prefs.euOnly, prefs.saleOnly, prefs.newOnly, prefs.earKinds]);
+  const catKey = JSON.stringify([prefs.selectedCategories, prefs.euOnly, prefs.saleOnly, prefs.newOnly, prefs.earKinds]), lastCats = useRef(catKey);
   useLayoutEffect(() => {
     const switched = lastCats.current !== catKey; lastCats.current = catKey;
     if (catalog && hydrated && (switched || latest.current.feed.some((i) => i.slot))) rebuild();   // another category starts with what hasn't been seen yet
@@ -1293,18 +1374,19 @@ export default function VoltFlow() {
   useEffect(() => {
     if (!current || query) return;
     const g = groupOf(current, prefs), pricier = raiseTo && prefs.selectedCategories.length ? { label: `More ${catText} up to ${cap(raiseTo)}`, run: () => { jumpTop(); setPref({ maxPrice: raiseTo }); } } : undefined;
-    const upTo = prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`, what = prefs.selectedCategories.length ? `${catText} gadget` : "gadget";
+    const upTo = prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`, what = (filtersOn(prefs) ? "matching " : "") + (prefs.selectedCategories.length ? `${catText} gadget` : "gadget");
     if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`${fitCount ? `You've seen every new ${what}${upTo}` : `No ${what}${upTo}`}. Next: pricier ones, marked.`, { label: "Keep to my budget", run: () => { jumpTop(); setPref({ stretch: false }); } }); }
     else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before.`, prefs.stretch ? { label: "Search now", run: () => setSheet({ type: "hunt", first: prefs.selectedCategories[0] }) } : pricier); }
   }, [current, toast]);
   /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
      Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
-  const passed = useRef({ feed: null, at: 0 });
+  const passed = useRef({ feed: null, at: 0 }), trail = useRef([]);
   useLayoutEffect(() => {
     if (!current || goTop.current) return;
     const p = passed.current, from = p.feed === feed && active > p.at && active - p.at < 40 ? p.at + 1 : active;
     passed.current = { feed, at: active };
-    for (const i of visible.slice(from, active + 1)) noted.current.add(i.id);
+    for (const i of visible.slice(from, active + 1)) { noted.current.add(i.id); trail.current.push(i.id); }
+    if (trail.current.length > 400) trail.current = trail.current.slice(-200);
     clearTimeout(noteTimer.current);
     noteTimer.current = setTimeout(() => setSeen(withNoted), 400);
   }, [current && current.id, feed]);
@@ -1326,6 +1408,23 @@ export default function VoltFlow() {
     toast(`${hits.length} similar ${hits.length === 1 ? "gadget is" : "gadgets are"} next in the feed`);
   };
 
+  const firstRun = useRef(false), greeted = useRef(false);
+  useEffect(() => {
+    if (!catalog || !hydrated || greeted.current) return;
+    greeted.current = true;
+    if (latest.current.seen.keys.length || latest.current.wishlist.length) return;
+    firstRun.current = true; later("Welcome! Swipe up for the next gadget.", { label: "How it works", run: () => setSheet({ type: "help" }) });
+  }, [catalog, hydrated]);
+  /* A new version of the app itself was downloaded in the background (see main.jsx). */
+  const [update, setUpdate] = useState(false);
+  useEffect(() => {
+    const on = () => { setUpdate(true); later("A new version of Voltflow is ready.", { label: "Update", run: () => window.location.reload() }, 20000); };
+    if (window.voltflowUpdate) on();
+    window.addEventListener("voltflow-update", on); return () => window.removeEventListener("voltflow-update", on);
+  }, []);
+  /* Long-pressing the app's icon offers these (see shortcuts in the manifest). Read before the address is cleaned below. */
+  const [wanted, setWanted] = useState(() => new URLSearchParams(window.location.search).get("open"));
+  useEffect(() => { if (!wanted || !catalog || !hydrated) return; const t = { wishlist: "wishlist", search: "filter", link: "link" }[wanted]; if (t) setSheet({ type: t, first: "" }); setWanted(null); }, [wanted, catalog, hydrated]);
   /* Installing, and Android's Back button closing a sheet instead of the app. */
   useEffect(() => {
     const on = (e) => { e.preventDefault(); setInstall(() => async () => { e.prompt(); await e.userChoice; setInstall(null); }); };
@@ -1378,7 +1477,7 @@ export default function VoltFlow() {
       <div className="vf-top">
         <h1><Icon as={Zap} size={20} /><span>VOLTFLOW</span></h1>
         <button type="button" className="vf-pill" onClick={() => setSheet({ type: "budget" })} aria-label="Budget control"><Icon as={Sliders} size={17} /><span><b>{prefs.maxPrice === null ? "Any price" : `Max ${cap(prefs.maxPrice)}`}</b><small>{prefs.includeEuFees ? "landed in Italy" : "base price only"}</small></span></button>
-        <button type="button" className="vf-icon wide" aria-label={`Categories: ${catText}`} onClick={() => setSheet({ type: "filter" })}><Icon as={Filter} /><span>{catText}</span>{prefs.selectedCategories.length > 0 && <em>{prefs.selectedCategories.length}</em>}</button>
+        <button type="button" className="vf-icon wide" aria-label={`Categories: ${catText}`} onClick={() => setSheet({ type: "filter" })}><Icon as={Filter} /><span>{catText}</span>{prefs.selectedCategories.length + filtersOn(prefs) > 0 && <em>{prefs.selectedCategories.length + filtersOn(prefs)}</em>}</button>
         <button type="button" className="vf-icon wide vf-explore" aria-label="Explore: gifts, compare, lists and more" onClick={() => setSheet({ type: "explore" })}><Icon as={Compass} /><span>Explore</span></button>
         <button type="button" className="vf-icon" aria-label={`Wishlist, ${wishlist.length} saved`} onClick={() => setSheet({ type: "wishlist" })}><Icon as={Heart} />{wishlist.length > 0 && <em>{wishlist.length}</em>}</button>
         <button type="button" className="vf-icon" aria-label="Settings" onClick={() => setSheet({ type: "settings" })}><Icon as={Settings} /></button>
@@ -1406,6 +1505,7 @@ export default function VoltFlow() {
                 {visible.length > 0 && <Btn icon={Shuffle} onClick={shuffle}>Shuffle and restart</Btn>}
                 {query && <Btn onClick={() => setQuery("")}>Clear search</Btn>}
                 {prefs.selectedCategories.length > 0 && <Btn onClick={() => setPref({ selectedCategories: [] })}>Show all categories</Btn>}
+                {filtersOn(prefs) > 0 && <Btn onClick={() => setPref(NO_FILTERS)}>Clear filters</Btn>}
               </div></div>}
           </section>
         </div>
@@ -1416,17 +1516,19 @@ export default function VoltFlow() {
       onSimilar={findSimilar} comparing={extra.compare.includes(sheet.item.id)} onCompare={compare} onList={() => push({ type: "list", id: sheet.item.id })} />}
     {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
     {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onHunt={() => setSheet({ type: "hunt" })} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
-    {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); closeAll(); }} />}
-    {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ selectedCategories: c ? [c] : [] }); closeAll(); }} />}
-    {sheet.type === "wishlist" && <WishSheet list={wishlist} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref({ selectedCategories: [] }); setQuery(name); closeAll(); }} />}
+    {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref(SHOW_ALL); setQuery(q); closeAll(); }} />}
+    {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
+    {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
+    {sheet.type === "help" && <HelpSheet onClose={close} />}
+    {sheet.type === "seen" && <SeenSheet recent={recentOnes()} hidden={hiddenOnes()} prefs={prefs} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} onRestore={unhide} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
     {sheet.type === "compare" && <CompareSheet list={compared} prefs={prefs} wishlist={wishlist} pool={pool} savedById={savedById} onClose={close} onOpen={openItem} onCompare={compare} onWish={wish} />}
     {sheet.type === "taste" && <TasteSheet taste={tasteOf(wishlist, seen.tags, CAT_IDS)} extra={extra} setExtra={setExtra} onClose={close} onFeed={closeAll} />}
     {sheet.type === "list" && savedById.has(sheet.id) && <ListSheet item={savedById.get(sheet.id)} lists={lists} onAddList={addList} onPick={(name) => { setList([sheet.id], name); toast(name ? `Moved to ${name}` : "Taken out of its list"); close(); }} onClose={close} />}
-    {sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} hasKey={!!ghKey} onSetup={() => setSheet({ type: "hunt", setup: "" })} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    {sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} hasKey={!!ghKey} onSetup={() => setSheet({ type: "hunt", setup: "" })} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} update={update} toast={toast} onBackup={backup} onRestore={importJson} onWipe={wipe} onHelp={() => push({ type: "help" })} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
     </div>)}
-    <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
+    <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id} onClick={() => setToast((t) => (t === toastMsg ? null : t))}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={(e) => { e.stopPropagation(); toastMsg.action.run(); setToast((t) => (t === toastMsg ? null : t)); }}>{toastMsg.action.label}</button>}</div>}</div>
   </div>;
 }
 
@@ -1517,6 +1619,7 @@ const CSS = `
 .vf-install{display:grid;gap:10px;padding:14px 16px;border-radius:10px;background:#0f2a22}.vf-install .vf-btn{justify-self:start}.vf-wish .vf-down{color:var(--grn);font-size:13px}.vf-wish .vf-up{color:var(--amb);font-size:13px}
 .vf-cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.vf-cats button{display:flex;align-items:center;gap:9px;min-height:52px;padding:0 13px;border-radius:10px;border:1px solid #3a454f;background:#1a2128;font-weight:600;text-align:left}.vf-cats button svg{box-sizing:content-box;padding:7px;border-radius:9px;background:hsl(var(--hue,158) 85% 70%);color:hsl(var(--hue,158) 60% 10%);flex:none}.vf-cats small{margin-left:auto;font:12px var(--mono);opacity:.8}
 .vf-sum{display:flex;flex-wrap:wrap;gap:10px 32px}.vf-sum small{display:block;color:var(--mut);font-size:13px}.vf-sum strong{font:700 23px var(--mono);color:var(--grn)}.vf-sum .amb{color:var(--amb)}
+.vf-install.danger{background:#3a1420}.vf-root .vf-pick.words [aria-pressed=true]{background:#0f3a2c;border-color:var(--grn);color:#a7f3d6}.vf-help{list-style:none;display:grid;gap:16px}.vf-help li{display:grid;grid-template-columns:26px 1fr;gap:12px}.vf-help svg{color:var(--grn);margin-top:1px}.vf-help p{color:#c5ced6;font-size:14px;margin-top:2px!important}
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}

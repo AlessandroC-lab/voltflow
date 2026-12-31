@@ -24,6 +24,14 @@ With a key saved, the app also starts a full search by itself when it is opened 
 
 The compass button opens the gift finder, comparison, lists, orders by shop, taste and From link. They are plain rules in `src/explore.js` and run on the phone. Shipping costs aren't in the shops' feeds, so you type them once per shop.
 
+## Filters, history and backup
+
+- **Categories** also filters by no import fees, on sale, new in shop and type of earphones.
+- **Explore → Recently seen** lists the last hundred cards and everything skipped.
+- **Settings → Save a backup** writes one file with all data except the GitHub key; restoring adds to what is there. Delete all my data is there too.
+- Saved gadgets report price drops when a new catalog arrives, and say so when they leave the shop's list.
+- When a new build is published the app offers to reload itself (`src/main.jsx`), and a crash shows a recovery screen instead of a blank page.
+
 ## Shops
 
 A shop is listed if its own store has a customer rating of about 3.5 out of 5 or better, or if it is the genuine store of an established maker. When a maker's store is rated lower, its cards say so.
