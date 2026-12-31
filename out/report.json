@@ -1,0 +1,62 @@
+{
+ "openelab.io": {
+  "read": 6750,
+  "currency": "EUR",
+  "same": true,
+  "meta": {
+   "country": "DE",
+   "currency": "EUR",
+   "italy": true
+  }
+ },
+ "lab401.com": {
+  "read": 184,
+  "currency": "EUR",
+  "same": true,
+  "meta": {
+   "country": "FR",
+   "currency": "EUR",
+   "italy": true
+  }
+ },
+ "kreafunk.com": {
+  "read": 53,
+  "currency": "EUR",
+  "same": true,
+  "meta": {
+   "country": "DK",
+   "currency": "DKK",
+   "italy": true
+  }
+ },
+ "mygizzmo.com": {
+  "read": 159,
+  "currency": "GBP",
+  "same": true,
+  "meta": {
+   "country": "GB",
+   "currency": "GBP",
+   "italy": false
+  }
+ },
+ "iniushop.com": {
+  "read": 78,
+  "currency": "EUR",
+  "same": true,
+  "meta": {
+   "country": "US",
+   "currency": "USD",
+   "italy": true
+  }
+ },
+ "eu.esrtech.com": {
+  "read": 1247,
+  "currency": "EUR",
+  "same": true,
+  "meta": {
+   "country": "HK",
+   "currency": "EUR",
+   "italy": true
+  }
+ }
+}
