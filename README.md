@@ -4,7 +4,7 @@ A swipeable feed of maker gadgets with prices landed in Italy. It is an installa
 
 ## How it works
 
-1. Every two hours, `scripts/update-catalog.mjs` runs on GitHub. It reads the public product feeds of thirty shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
+1. `scripts/update-catalog.mjs` runs on GitHub when the app or you start it, and on a timer (GitHub may delay or skip timed runs). It reads the public product feeds of 34 shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
 2. GitHub Pages serves the `public` folder.
 3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar", and matching a video or link to gadgets. It keeps working offline with the last catalog.
 
@@ -17,6 +17,8 @@ Tap **From link** and paste a YouTube video or Short, another link, or a video's
 ## Search now
 
 **Categories → Search the shops for new gadgets now** starts the same search by hand, for one category or for everything. Either press **Run workflow** on GitHub, or give the app a fine-grained GitHub key limited to this repository with only *Actions: Read and write*. The key is stored on the phone, is never exported, and goes only to `api.github.com`. Shops read in the last ten minutes are skipped.
+
+With a key saved, the app also starts a full search by itself when it is opened or brought back and the last full search is over two hours old, at most once every half hour. **Settings → Search when I open the app** turns this off.
 
 ## Explore
 
@@ -43,7 +45,7 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 
 The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and three services:
 
-- `api.github.com`, only when you use **Search now** with your own key.
+- `api.github.com`, only with your own key, for **Search now** and the search on opening.
 - `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link.
 - `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** or share a link to the app. It receives the link.
 

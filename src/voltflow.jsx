@@ -13,6 +13,7 @@ import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns } from "
 const MAX_SEEN = 8000;
 const CATALOG_URL = "./catalog.json";
 const CATALOG_RECHECK_MS = 3600e3;
+const AUTO_AGE_MS = 2 * 3600e3, AUTO_RETRY_MS = 30 * 60e3;   // on opening: search when the last full one is this old, and never twice within half an hour
 const NEW_DAYS = 14;
 const STALE_DAYS = 3;
 const DUTY_EUR = 3;               // flat duty per tariff category, from 1 July 2026
@@ -22,11 +23,11 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github" };   // github: the key for Search now, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto" };   // github: the key for Search now, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const MAX_COMPARE = 3, MAX_LISTS = 30;
 const DEFAULT_PREFS = {
-  maxPrice: 60, includeEuFees: true, vatMode: "full", stretch: true, selectedCategories: [],
+  maxPrice: 60, includeEuFees: true, vatMode: "full", stretch: true, autoSearch: true, selectedCategories: [],
   externalImgMode: true,
 };
 
@@ -111,7 +112,7 @@ function validatePrefs(p) {
   if (!p || typeof p !== "object") return null;
   const out = { ...DEFAULT_PREFS };
   if (p.maxPrice === null || (Number.isFinite(p.maxPrice) && p.maxPrice > 0)) out.maxPrice = p.maxPrice;
-  for (const k of ["includeEuFees", "externalImgMode", "stretch"]) if (typeof p[k] === "boolean") out[k] = p[k];
+  for (const k of ["includeEuFees", "externalImgMode", "stretch", "autoSearch"]) if (typeof p[k] === "boolean") out[k] = p[k];
   if (p.vatMode === "duty" || p.vatMode === "full") out.vatMode = p.vatMode;
   if (Array.isArray(p.selectedCategories)) out.selectedCategories = p.selectedCategories.filter((c) => CATS[c]);
   return out;
@@ -133,7 +134,7 @@ async function fetchCatalog() {
   const c = await res.json(), shops = c.shops || {};
   const items = (Array.isArray(c.items) ? c.items : []).map((i) => validateGadget({ ...i, fetchedAt: (shops[i.merchant] || {}).checkedAt || c.generatedAt })).filter(Boolean);
   if (!items.length) throw new Error("empty catalog");
-  return { items, saved: res.headers.get("x-voltflow-saved") === "1", generatedAt: c.generatedAt, ratesDate: c.ratesDate, shops };
+  return { items, saved: res.headers.get("x-voltflow-saved") === "1", generatedAt: c.generatedAt, fullAt: c.fullAt || c.generatedAt, ratesDate: c.ratesDate, shops };
 }
 const daysOld = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 864e5)) : null; };
 const hoursAgo = (iso) => { const h = Math.floor((Date.now() - Date.parse(iso)) / 36e5); return h < 1 ? "just now" : `${h} h ago`; };
@@ -672,8 +673,12 @@ function FilterSheet({ prefs, setPref, counts, query, setQuery, found, onClose, 
 }
 
 /* Finds what a video or page is about: the title comes from YouTube, more text only if asked for, and matching runs on the phone. */
-function HuntSheet({ catalog, hunt, first, prefs, hasKey, onHunt, onKey, onClose, onOpen, onShow }) {
-  const [setup, setSetup] = useState(null), [key, setKey] = useState(""), [bad, setBad] = useState("");
+function AutoToggle({ prefs, setPref, hasKey, onSetup }) {
+  if (!PROJECT) return null;
+  return <Toggle on={prefs.autoSearch && hasKey} onChange={(v) => { setPref({ autoSearch: v }); if (v && !hasKey) onSetup(); }} label="Search when I open the app" hint={hasKey ? "All shops, if the last full search is over two hours old. You can keep swiping." : "Needs a free GitHub key. Turn this on to set it up."} />;
+}
+function HuntSheet({ catalog, hunt, first, setup: asked, prefs, setPref, hasKey, onHunt, onKey, onClose, onOpen, onShow }) {
+  const [setup, setSetup] = useState(asked === undefined ? null : asked), [key, setKey] = useState(""), [bad, setBad] = useState("");
   const busy = hunt && hunt.busy, name = (c) => (c ? CATS[c].label : "Everything");
   const rows = ["", ...CAT_IDS].sort((a, b) => (b === first) - (a === first)), was = useMemo(() => Object.fromEntries(rows.map((c) => [c, shopsFor(catalog, c)])), [catalog]);
   const tap = (c) => (hasKey ? onHunt(c) : setSetup(c));
@@ -682,7 +687,7 @@ function HuntSheet({ catalog, hunt, first, prefs, hasKey, onHunt, onKey, onClose
   if (!PROJECT) return <Sheet title="Search now" onClose={onClose}><p>This works only in the app opened from its GitHub address.</p></Sheet>;
   if (setup !== null) return <Sheet title={`Search ${name(setup)}`} onClose={onClose}>
     <p>GitHub reads the shops for this app, so it has to know the search comes from you.</p>
-    <h4>One tap from now on</h4>
+    <h4>One tap from now on, and by itself when you open the app</h4>
     <ol className="vf-steps"><li><OutLink href={KEY_PAGE}>Open GitHub's key page</OutLink> and sign in.</li>
       <li>Under Repository access, choose <b>Only select repositories</b>, then <b>{PROJECT.split("/")[1]}</b>.</li>
       <li>Under Permissions, <b>Actions</b> must be <b>Read and write</b>. Add nothing else.</li>
@@ -707,6 +712,7 @@ function HuntSheet({ catalog, hunt, first, prefs, hasKey, onHunt, onKey, onClose
       <Btn className="main" onClick={() => onShow(hunt.cat)}>Swipe through {name(hunt.cat)}</Btn></>}
     <ul className="vf-hunt">{rows.map((c) => <li key={c || "all"} style={c ? { "--hue": CATS[c].hue } : undefined}><Icon as={c ? CATS[c].icon : Globe} /><div><b>{name(c)}</b><small>{was[c].names.length} {was[c].names.length === 1 ? "shop" : "shops"}, checked {ago(new Date(was[c].oldest).toISOString())}</small></div>
       <Btn aria-label={`Search ${name(c)} now`} disabled={!!busy} onClick={() => tap(c)}>{busy && hunt.cat === c ? "Searching…" : "Search"}</Btn></li>)}</ul>
+    <AutoToggle prefs={prefs} setPref={setPref} hasKey={hasKey} onSetup={() => setSetup("")} />
     {hasKey && <Btn icon={Trash2} onClick={() => onKey(null)}>Remove the GitHub key</Btn>}
     <p className="vf-fine">Shops release a few products a day, so a search often finds only new prices.</p>
   </Sheet>;
@@ -942,13 +948,14 @@ function WishSheet({ list: all, lists, start, prefs, extra, setExtra, pool, onCl
   </Sheet>;
 }
 
-function SettingsSheet({ prefs, setPref, storage, catalog, seenCount, install, onReset, onRefresh, onClose }) {
+function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seenCount, install, onReset, onRefresh, onClose }) {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   return <Sheet title="Settings" onClose={onClose}>
     {!isInstalled() && <div className="vf-install"><b>Put Voltflow on your home screen</b>
       {install ? <Btn icon={Download} className="main" onClick={install}>Install app</Btn> : <p>{ios ? "In Safari, tap Share, then Add to Home Screen." : "In your browser's menu, choose Install app or Add to Home screen."}</p>}</div>}
     <Toggle on={prefs.externalImgMode} onChange={(v) => setPref({ externalImgMode: v })} label="Shop photos" hint="Loaded from the shops' image server. Off shows drawings only and uses less data." />
     <Toggle on={prefs.vatMode === "duty"} onChange={(v) => setPref({ vatMode: v ? "duty" : "full" })} label={`Use the +€${UPLIFT_LOW.toFixed(2)} fee figure`} hint={`Charges VAT on the €3 duty only. Off uses the cautious +€${UPLIFT_HIGH.toFixed(2)}.`} />
+    <AutoToggle prefs={prefs} setPref={setPref} hasKey={hasKey} onSetup={onSetup} />
     <h4>Catalog</h4>
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
@@ -990,7 +997,7 @@ export default function VoltFlow() {
   const [install, setInstall] = useState(null);
 
   const scroller = useRef(null), mainRef = useRef(null);
-  const activeId = useRef(null), lastLoad = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0), goTop = useRef(null), toldMore = useRef("");
+  const activeId = useRef(null), lastLoad = useRef(0), gotAt = useRef(0), loops = useRef({ made: 0, told: 0 }), placed = useRef(0), goTop = useRef(null), toldMore = useRef("");
   const baseline = useRef({}), writable = useRef({}), touched = useRef(false), touchedExtra = useRef(false), timers = useRef({}), pending = useRef({});
   const latest = useRef({});
 
@@ -1172,7 +1179,7 @@ export default function VoltFlow() {
   const loadCatalog = useCallback(async (say) => {
     lastLoad.current = Date.now();
     try {
-      const c = await fetchCatalog();
+      const c = await fetchCatalog(); gotAt.current = Date.now();
       setCatalog((old) => (old && old.generatedAt === c.generatedAt ? old : c));
       setLoadState("ready");
       if (c.saved) lastLoad.current = 0;   // came from the phone's copy: try again when back online
@@ -1187,13 +1194,14 @@ export default function VoltFlow() {
     return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("online", online); };
   }, [loadCatalog]);
   /* Search now: starts the shop search on GitHub, waits for it, then compares the new catalog with the old one. */
-  const [hunt, setHunt] = useState(null), [ghKey, setGhKey] = useState(null), huntRun = useRef(0), catalogNow = useRef(null);
+  const [hunt, setHunt] = useState(null), [ghKey, setGhKey] = useState(null), huntRun = useRef(0), catalogNow = useRef(null), hunting = useRef(false), keyRead = useRef(false), toAsk = useRef(true);
+  const [keyLoaded, setKeyLoaded] = useState(false);
   catalogNow.current = catalog;
-  useEffect(() => { loadKey(KEYS.github).then((r) => setGhKey(readKey(r.value || ""))); return () => { huntRun.current++; }; }, []);
+  useEffect(() => { loadKey(KEYS.github).then((r) => { keyRead.current = true; setGhKey(readKey(r.value || "")); setKeyLoaded(true); }); return () => { huntRun.current++; }; }, []);
   const saveGhKey = async (k) => { setGhKey(k); if (!(await saveKey(KEYS.github, k))) toast("The key couldn't be saved, so it works only until you close the app."); else if (!k) toast("Key removed from this phone. Delete it on GitHub too if you no longer need it."); };
-  const startSearch = async (cat, fresh) => {
+  const startSearch = async (cat, fresh, auto) => {
     const key = fresh || ghKey, before = catalogNow.current, label = cat ? CATS[cat].label : "Everything", me = ++huntRun.current, live = () => huntRun.current === me;
-    const say = (o) => live() && setHunt({ cat, ...o }), wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    const say = (o) => { if (live()) { hunting.current = !!o.busy; setHunt({ cat, ...o }); } }, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
     const { oldest } = shopsFor(before, cat), began = Date.now();
     if (began - oldest < RECENT_MS) { say({ text: `Those shops were read ${ago(new Date(oldest).toISOString())}. Try again in ${Math.max(1, Math.ceil((RECENT_MS - began + oldest) / 60e3))} min.` }); return; }
     say({ busy: true, text: `Asking GitHub to search ${label}…` });
@@ -1207,16 +1215,43 @@ export default function VoltFlow() {
         if (state === "running") say({ busy: true, text: `Reading the shops for ${label}…` });
       }
       let c = null;
-      for (let n = 0; live() && state === "done" && n < 12; n++) { try { c = await fetchCatalog(); } catch { c = null; } if (c && !c.saved && c.generatedAt !== before.generatedAt) break; c = null; await wait(5000); }
+      for (let n = 0; live() && n < (state === "done" ? 12 : 1); n++) { try { c = await fetchCatalog(); } catch { c = null; } if (c && !c.saved && c.generatedAt !== before.generatedAt) break; c = null; await wait(5000); }
       if (!live()) return;
-      if (!c) { say({ text: "The search is taking longer than usual. New gadgets will show up by themselves." }); return; }
+      if (!c) { say({ text: "The search is taking longer than usual. New gadgets will show up the next time you open the app." }); return; }
       const had = new Set(before.items.flatMap((i) => [i.id, i.name.toLowerCase()])), found = c.items.filter((i) => !had.has(i.id) && !had.has(i.name.toLowerCase()) && (!cat || i.category === cat));
-      lastLoad.current = Date.now(); setCatalog(c);
+      lastLoad.current = gotAt.current = Date.now(); setCatalog(c);
       const text = found.length ? `${found.length} new ${cat ? label + " " : ""}${found.length === 1 ? "gadget" : "gadgets"} found.` : `Nothing new in ${cat ? label : "the shops"} right now. Prices and stock are up to date.`;
       say({ text, found });
-      if (!latest.current.sheet || latest.current.sheet.type !== "hunt") toast(text, found.length ? { label: "See them", run: () => setSheet({ type: "hunt" }) } : undefined);
-    } catch (e) { say({ error: true, keyError: !!e.key, text: e.message }); if (!latest.current.sheet || latest.current.sheet.type !== "hunt") toast(e.message); }
+      if ((!auto || found.length) && (!latest.current.sheet || latest.current.sheet.type !== "hunt")) toast(text, found.length ? { label: "See them", run: () => setSheet({ type: "hunt" }) } : undefined);
+    } catch (e) { say({ error: true, keyError: !!e.key, text: e.message }); if ((!auto || e.key) && (!latest.current.sheet || latest.current.sheet.type !== "hunt")) toast(e.message, e.key ? { label: "Fix it", run: () => setSheet({ type: "hunt" }) } : undefined); }
   };
+  /* Opening the app, or coming back to it, searches every shop once if the last full search is old. It stays quiet unless it finds something. */
+  const autoSearch = async () => {
+    if (!toAsk.current || !PROJECT || !keyRead.current || storage === "loading" || hunting.current || document.visibilityState !== "visible" || navigator.onLine === false) return;
+    let c = catalogNow.current;
+    if (!c || c.saved || !latest.current.prefs.autoSearch) return;
+    toAsk.current = false;
+    if (Date.now() - gotAt.current > AUTO_RETRY_MS) {   // open for a while: someone else's search may be newer than what is on screen
+      try { const n = await fetchCatalog(); if (n.saved) { toAsk.current = true; return; } lastLoad.current = gotAt.current = Date.now(); if (n.generatedAt !== c.generatedAt) { c = catalogNow.current = n; setCatalog(n); } } catch { toAsk.current = true; return; }
+    }
+    if (hunting.current || Date.now() - Date.parse(c.fullAt) < AUTO_AGE_MS) return;
+    const was = (await loadKey(KEYS.auto)).value || {}, now = Date.now(), ago = now - Number(was.at || 0);
+    if (hunting.current) return;
+    if (!ghKey) {
+      if (!was.told) { saveKey(KEYS.auto, { ...was, told: true }); toast("Voltflow can look for new gadgets each time you open it.", { label: "Set it up", run: () => setSheet({ type: "hunt", setup: "" }) }); }
+      return;
+    }
+    if (ago >= 0 && ago < AUTO_RETRY_MS) return;
+    saveKey(KEYS.auto, { ...was, at: now });
+    startSearch("", null, true);
+  };
+  const autoNow = useRef(null); autoNow.current = autoSearch;
+  useEffect(() => { autoNow.current(); }, [catalog, keyLoaded, storage]);
+  useEffect(() => {
+    const vis = () => { if (document.visibilityState === "visible") { toAsk.current = true; autoNow.current(); } }, on = () => autoNow.current();
+    document.addEventListener("visibilitychange", vis); window.addEventListener("online", on);
+    return () => { document.removeEventListener("visibilitychange", vis); window.removeEventListener("online", on); };
+  }, []);
   const hydrated = storage !== "loading";   // the taste is loaded in the same step, so the first feed already follows it
   /* Fresh order without loop copies. The card being read stays on screen, at the top. */
   const rebuild = () => {
@@ -1260,7 +1295,7 @@ export default function VoltFlow() {
     const g = groupOf(current, prefs), pricier = raiseTo && prefs.selectedCategories.length ? { label: `More ${catText} up to ${cap(raiseTo)}`, run: () => { jumpTop(); setPref({ maxPrice: raiseTo }); } } : undefined;
     const upTo = prefs.maxPrice === null ? "" : ` up to ${cap(prefs.maxPrice)}`, what = prefs.selectedCategories.length ? `${catText} gadget` : "gadget";
     if (g === 1 && toldMore.current !== limits) { toldMore.current = limits; toast(`${fitCount ? `You've seen every new ${what}${upTo}` : `No ${what}${upTo}`}. Next: pricier ones, marked.`, { label: "Keep to my budget", run: () => { jumpTop(); setPref({ stretch: false }); } }); }
-    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before; the shops are searched again every two hours.`, prefs.stretch ? { label: "Search now", run: () => setSheet({ type: "hunt", first: prefs.selectedCategories[0] }) } : pricier); }
+    else if (g > 1 && !loops.current.told) { loops.current.told = 1; toast(`You've seen every ${what} there is${prefs.stretch ? "" : upTo}. These are from before.`, prefs.stretch ? { label: "Search now", run: () => setSheet({ type: "hunt", first: prefs.selectedCategories[0] }) } : pricier); }
   }, [current, toast]);
   /* A card counts as seen the moment it is on screen, however fast it is swiped past, along with any skipped over in one flick.
      Noted at once, but handed to the app only when the swiping pauses (or it closes), so scrolling stays smooth. */
@@ -1353,7 +1388,7 @@ export default function VoltFlow() {
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
         {!install && !query && <Btn icon={Link2} aria-label="Find a gadget from a video or link" onClick={() => setSheet({ type: "link", first: "" })}>From link</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
-        {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</span>}
+        {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {hunt && hunt.busy ? "searching the shops…" : <>{stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</>}</span>}
         {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget {prefs.stretch && !query ? "come last" : "hidden"}<b>Raise to {cap(raiseTo)}</b></button>}
       </div>
       <div className="vf-feed" ref={scroller} onScroll={onScroll} role="feed" aria-busy={loadState === "loading"} aria-label="Gadget feed" tabIndex={0}>
@@ -1365,7 +1400,7 @@ export default function VoltFlow() {
             {!catalog ? <div><Icon as={Zap} size={34} /><h2>{loadState === "failed" ? "No catalog yet" : "Loading the catalog…"}</h2>{loadState === "failed" && <><p>Connect to the internet once and it will work offline after that.</p><Btn icon={RefreshCw} className="main" onClick={() => { setLoadState("loading"); loadCatalog(); }}>Try again</Btn></>}</div>
               : <div><Icon as={visible.length ? Check : Info} size={34} />
               <h2>{visible.length ? "You've seen everything that fits" : "Nothing fits these settings"}</h2>
-              <p>{over.length ? `${over.length} more ${over.length === 1 ? "costs" : "cost"} above your limit.` : visible.length ? "The shops are searched for new gadgets every two hours." : "Try another search or more categories."}</p>
+              <p>{over.length ? `${over.length} more ${over.length === 1 ? "costs" : "cost"} above your limit.` : visible.length ? "Search the shops again from Categories to look for new ones." : "Try another search or more categories."}</p>
               <div className="vf-row">
                 {over.length > 0 && <Btn className="main" onClick={() => setPref({ maxPrice: raiseTo })}>Raise budget to {cap(raiseTo)}</Btn>}
                 {visible.length > 0 && <Btn icon={Shuffle} onClick={shuffle}>Shuffle and restart</Btn>}
@@ -1382,14 +1417,14 @@ export default function VoltFlow() {
     {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
     {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onHunt={() => setSheet({ type: "hunt" })} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
     {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref({ selectedCategories: [] }); setQuery(q); closeAll(); }} />}
-    {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} prefs={prefs} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ selectedCategories: c ? [c] : [] }); closeAll(); }} />}
+    {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref({ selectedCategories: [] }); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
     {sheet.type === "compare" && <CompareSheet list={compared} prefs={prefs} wishlist={wishlist} pool={pool} savedById={savedById} onClose={close} onOpen={openItem} onCompare={compare} onWish={wish} />}
     {sheet.type === "taste" && <TasteSheet taste={tasteOf(wishlist, seen.tags, CAT_IDS)} extra={extra} setExtra={setExtra} onClose={close} onFeed={closeAll} />}
     {sheet.type === "list" && savedById.has(sheet.id) && <ListSheet item={savedById.get(sheet.id)} lists={lists} onAddList={addList} onPick={(name) => { setList([sheet.id], name); toast(name ? `Moved to ${name}` : "Taken out of its list"); close(); }} onClose={close} />}
-    {sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
+    {sheet.type === "settings" && <SettingsSheet prefs={prefs} setPref={setPref} hasKey={!!ghKey} onSetup={() => setSheet({ type: "hunt", setup: "" })} storage={storage} catalog={catalog} seenCount={seen.keys.length + seen.dismissed.length} install={install} onRefresh={() => loadCatalog(true)} onClose={close} onReset={() => { noted.current.clear(); clearTimeout(noteTimer.current); setSeen({ keys: [], dismissed: [], tags: [] }); toast("Seen and skipped items cleared"); }} />}
     </div>)}
     <div className="vf-toast" role="status" aria-live="polite">{toastMsg && <div key={toastMsg.id}>{toastMsg.msg}{toastMsg.action && <button type="button" onClick={() => { toastMsg.action.run(); setToast(null); }}>{toastMsg.action.label}</button>}</div>}</div>
   </div>;
