@@ -2,7 +2,7 @@ name: Update catalog and publish
 on:
   schedule:
     # GitHub can start scheduled jobs late or drop them, so it gets two chances an hour; "due" below keeps the search to every two hours.
-    - cron: "11,41 * * * *"
+    - cron: "13,43 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
