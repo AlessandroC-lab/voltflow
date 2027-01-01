@@ -45,6 +45,13 @@ const SHOPS = [
   { host: "www.nativeunion.com", name: "Native Union", origin: "non_eu", brand: "Native Union", everyday: true, noEar: true, only: /charger|power bank|dock|find it|speaker|hub\b/i, skip: /case|\bset\b|sleeve|cable|gift|bundle/i },
   { host: "mechdiy.com", name: "MechDIY", origin: "non_eu", everyday: true, noEar: true, only: /console|e-?reader|e-?ink|game ?controller|night light|clock|keyboard|charging station/i, skip: /\bcases?\b|\bbag\b|film|protect|grip|handle(?!d)|dock\b|silicone|\bcard\b|\bos\b|lanyard|keycap|button|backplate|faceplate|shell|decanter|storage|stand\b|cockpit|flight|a32x|\bb7\d7|custom|replacement|cable|light kit|joystick cap|sticker/i },
   { host: "mukama.com", name: "Mukama", origin: "eu_stock", vendorNames: true, everyday: true, noEar: true, only: /multi-?tool|flashlight|torch|lantern|head ?lamp|screwdriver|ratchet|tracking card|tracker|monocular|magnifier|power bank|charger|tool ?kit|tech kit|caliper|watch\b/i, skip: /knife|knives|pouch|\bbag\b|\bbit(s| set| holder)?\b|patch|wallet|strap|sleeve|holster|sheath|\bclip\b|\bpens?\b|notebook|memo|refill|oil\b|organi[sz]er|cap\b|tee\b|hooligan|pry|battery|driver grande|tray/i },
+  /* Often named in videos. Ratings looked up in January 2027; Freenove and Petoi have too few to count and are listed as genuine makers' stores. */
+  { host: "eu.aqara.com", name: "Aqara", origin: "eu_store", brand: "Aqara", everyday: true, noEar: true, skip: /\+|adjustable cylinder|relay module|wall outlet|downlight/i },
+  { host: "eu.elegoo.com", name: "ELEGOO", origin: "eu_store", brand: "ELEGOO", everyday: true, noEar: true, only: /\b(neptune|mars|saturn|jupiter|centauri|phecda|mercury|marsmate)\b|screwdriver set/i, skip: /\+|\bfor\b|plate|tank|film|sensor|feet|nozzle|gear|board|screen|bucket|hotend|extruder|filament|\bpcs\b/i },
+  { host: "eu.eufy.com", name: "eufy", rated: 3.1, origin: "eu_store", brand: "eufy", everyday: true, noEar: true, only: /\bcam\b|eufycam|camera|doorbell|smart (scale|display|lock|track)|siren|baby monitor|vac\b|vacuum/i, skip: /\+|mount|breast|compatible|hard drive|recorder|[ąćęłńóśźż]/i },
+  { host: "www.unihertz.com", name: "Unihertz", origin: "non_eu", brand: "Unihertz", everyday: true, noEar: true, skip: /lanyard|case|battery|clip|holster|mount|protector|adapter/i },
+  { host: "store.freenove.com", name: "Freenove", origin: "non_eu", brand: "Freenove", min: 6 },
+  { host: "www.petoi.com", name: "Petoi", origin: "non_eu", brand: "Petoi", min: 15 },
 ];
 const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 900;
 

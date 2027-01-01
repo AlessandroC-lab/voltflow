@@ -806,11 +806,14 @@ function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSea
     <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} exportMode={prefs.externalImgMode} /></button>
     <div><b>{item.name}</b><p><span>{eur(item.priceEur)}</span> <LandedNote item={item} prefs={prefs} /></p><p className="vf-fine">{why} · {item.merchant}</p></div>
     <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>;
-  const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}</div></li>;
+  /* Not in the catalog: shops compared by idealo, found through a search so no address has to be guessed. */
+  const compare = (n) => <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(n + " site:idealo.it")}>Compare prices on idealo</OutLink>;
+  const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}{compare(c.name)}</div></li>;
   const HOW = { said: "Said", shown: "Shown", both: "Said and shown" };
   const seen = (p) => { const at = seconds(p.time), where = at === null ? HOW[p.how] : `${HOW[p.how]} at ${p.time}`,  link = state && state.cited.find((c) => c.url && same(p, c));
     return p.item ? inCatalog(p.item, `${where} as “${clip(p.name, 44)}”`) : <li key={p.name}><div className="vf-cited"><b>{p.name}</b><small>{where}</small>
       {link ? <OutLink href={link.url}>Open link<small>{hostOf(link.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(p.name)}>Search the web</OutLink>}
+      {p.sure && compare(p.name)}
       {at !== null && <OutLink href={`https://www.youtube.com/watch?v=${eye.id}&t=${at}s`}>Watch that moment</OutLink>}</div></li>; };
   const group = (title, rows) => rows.length > 0 && <><h4>{title}</h4><ul className="vf-wish">{rows.map(seen)}</ul></>;
   const setupAi = <div className="vf-install"><b>Let Gemini watch the video</b>

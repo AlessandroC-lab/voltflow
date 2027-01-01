@@ -44,7 +44,7 @@ export function buildModels(items) {
     const start = Math.max(0, head.findIndex((t) => !DESCR.has(t))); let end = head.findIndex((t, n) => n > start && (DESCR.has(t) || (SPEC.test(t) && !isNumber(t)) || (start && CHIP.test(t)))); if (end < 0) end = head.length;
     add(head.slice(0, end), "name"); if (end !== head.length) add(head, "full");
     /* A model code anywhere in the name, together with the version words after it: "AJAZZ AK820 Pro", "Mesh Node T114". */
-    head.forEach((t, n) => { if (!isModel(t) || t.length < 4 || makers.has(t) || own.has(t)) return; let e = n + 1; while (e < head.length && (VERSION.has(head[e]) || isNumber(head[e]))) e++; add(head.slice(n, e), "code"); });
+    head.forEach((t, n) => { if (!isModel(t) || makers.has(t) || own.has(t)) return; let e = n + 1; while (e < head.length && (VERSION.has(head[e]) || isNumber(head[e]))) e++; add(head.slice(n, e), "code"); });
   }
   return { byKey, makers: known, longest: longest.n };
 }

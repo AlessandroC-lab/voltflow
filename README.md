@@ -4,7 +4,7 @@ A swipeable feed of maker gadgets with prices landed in Italy. It is an installa
 
 ## How it works
 
-1. `scripts/update-catalog.mjs` runs on GitHub when the app or you start it, and on a timer (GitHub may delay or skip timed runs). It reads the public product feeds of 34 shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
+1. `scripts/update-catalog.mjs` runs on GitHub when the app or you start it, and on a timer (GitHub may delay or skip timed runs). It reads the public product feeds of 40 shops and the European Central Bank's exchange rates, then writes `public/catalog.json`.
 2. GitHub Pages serves the `public` folder.
 3. The app downloads that catalog and does everything else on the phone: ranking, budget, search, "Find similar", and matching a video or link to gadgets. It keeps working offline with the last catalog.
 
