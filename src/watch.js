@@ -32,8 +32,16 @@ Read logos, labels, boxes and captions, and compare shape, buttons, ports and co
 ${rows.map((r, n) => `Clip ${n + 1}: first look ${JSON.stringify(r.name)}. List: ${r.near.length ? r.near.map((i, k) => `${k + 1}) ${i.name.slice(0, 110)}`).join("; ") : "empty"}`).join("\n")}`;
 
 export const fault = (message, more) => Object.assign(new Error(message), more);
+/* A brake on cost: whatever goes wrong, this phone asks Gemini at most this often in a day. */
+const PER_DAY = 60;
+function spend() {
+  const day = new Date().toISOString().slice(0, 10); let n = 0;
+  try { const [d, k] = (localStorage.getItem("gadgettok:spent") || "").split("|"); if (d === day) n = +k || 0; } catch { /* no storage */ }
+  if (n >= PER_DAY) throw fault(`Voltflow's own safety limit of ${PER_DAY} Gemini requests a day is reached. Try again tomorrow.`);
+  try { localStorage.setItem("gadgettok:spent", `${day}|${n + 1}`); } catch { /* no storage */ }
+}
 export async function post(model, key, body, signal, limit = 240000) {
-  const stop = AbortSignal.timeout(limit);
+  spend(); const stop = AbortSignal.timeout(limit);
   let r;
   try {
     r = await fetch(`${API}${model}:generateContent`, { method: "POST", credentials: "omit", referrerPolicy: "no-referrer", signal: signal && AbortSignal.any ? AbortSignal.any([signal, stop]) : stop,

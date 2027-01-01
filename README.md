@@ -18,7 +18,7 @@ With your own Google Gemini key (**From link → Find products said or shown in 
 
 ## A product that isn't in the catalog
 
-**Find a shop for it** (under a search or in **From link**) needs both the Gemini and the GitHub key. Gemini searches the web for shops (`src/shops.js`); only makers' own stores and shops it finds rated 3.5 of 5 or better by at least 25 buyers go on. The GitHub job then opens each one (`scripts/add-shops.mjs`) and adds it only if it sells that exact model, in stock, with a readable price. Added shops are kept in `public/found.json`, read at every later search and removed in Settings. Shops that block automated reading can't be added; the app links to them instead.
+**Find a shop for it** (under a search or in **From link**) needs both the Gemini and the GitHub key. Gemini searches the web for shops (`src/shops.js`); only makers' own stores and shops it finds rated 3.5 of 5 or better by at least 25 buyers go on. The GitHub job then opens each one (`scripts/add-shops.mjs`) and adds it only if public records show it is at least two years old and it sells that exact model, in stock, with a readable price. Added shops are kept in `public/found.json`, read at every later search and removed in Settings. This repository is public, so added shops and products can be seen by others; searches that add nothing are not written down. Shops that block automated reading can't be added; the app links to them instead.
 
 ## Search now
 

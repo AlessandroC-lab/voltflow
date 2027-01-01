@@ -31,7 +31,9 @@ class Guard extends React.Component {
       <button type="button" style={b} onClick={this.reset}>Reset settings, keep my wishlist</button></div>;
   }
 }
-createRoot(document.getElementById("root")).render(<Guard><App /></Guard>);
+/* Another website must not show the app inside itself and trick you into tapping its buttons. */
+if (window.top !== window.self) document.getElementById("root").textContent = "Open Voltflow in its own tab.";
+else createRoot(document.getElementById("root")).render(<Guard><App /></Guard>);
 
 /* New versions are fetched in the background; the app then offers to reload. */
 if ("serviceWorker" in navigator) {

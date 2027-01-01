@@ -26,7 +26,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace" };   // github and gemini: keys, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace", spent: "gadgettok:spent" };   // github and gemini: keys, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
 const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
@@ -760,7 +760,7 @@ function SeekSheet({ product, quest, catalog, aiKey, hasKey, pace, prefs, onAiKe
         <small>{done ? "Added to your shops" : r ? `Not added: ${r.why}` : !s.trusted ? "Not added: its ratings are too low or too few" : q.busy ? "Being checked" : "Not checked"}</small></li>; })}</ul></>}
     {q && q.queries && q.queries.length > 0 && <><h4>Searched on Google</h4><div className="vf-row">{q.queries.map((x) => <OutLink key={x} className="vf-btn" href={"https://www.google.com/search?q=" + encodeURIComponent(x)}>{x}</OutLink>)}</div></>}
     {q && !q.busy && !items.length && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(q.product + " site:idealo.it")}>Compare prices on idealo</OutLink></p>}
-    <p className="vf-fine">Gemini finds the shops and their ratings and can be wrong. Before adding one, GitHub opens the shop and checks that it sells this exact model, with a price and in stock. Check any new shop yourself before you pay. Added shops are searched again with the others; remove them in Settings.</p>
+    <p className="vf-fine">Gemini finds the shops and their ratings and can be wrong. Before adding one, GitHub opens the shop and checks that it is at least two years old and sells this exact model, with a price and in stock. Check any new shop yourself before you pay. Added shops are searched again with the others; remove them in Settings.</p>
   </Sheet>;
 }
 /* How far a search is. The steps are real; the time inside a step is an estimate from earlier searches on this phone. */
@@ -774,7 +774,7 @@ function Progress({ plan, step, since, pace }) {
   const say = spent > own * 1.15 ? "Taking longer than usual" : left < 8 ? "A few seconds left" : left < 75 ? `About ${Math.ceil(left / 5) * 5} seconds left` : `About ${Math.round(left / 60 * 2) / 2} minutes left`;
   return <div className="vf-prog"><div><b>{STEPS[step][0]}</b><span>{pct}%</span></div><div className="vf-bar" role="progressbar" aria-label="Search progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct} aria-valuetext={`${pct}%. ${say}`}><i style={{ width: pct + "%" }} /></div><small>Step {at + 1} of {plan.length}. {say}</small></div>;
 }
-function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpen, onSearch, countFor }) {
+function LinkSheet({ items, first, held, onSeek, aiKey, onAiKey, prefs, onClose, onOpen, onSearch, countFor }) {
   const index = useMemo(() => buildIndex(items), [items]);
   const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
   const [eye, setEye] = useState(null), watching = useRef(null), [adding, setAdding] = useState(false);
@@ -806,7 +806,7 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
   const addAi = async (k) => { setAdding(false); await onAiKey(k); const v = state && state.video && firstUrl(state.url); if (v) see(youtubeId(v), state.title, state.short, k); };
   const show = (src, rest) => setState({ ...rest, ...readCited(index, src) });
   /* A video or page is opened right away, since its title alone rarely names the products. Long pasted text is enough by itself. */
-  const look = async (raw) => {
+  const look = async (raw, hold) => {
     const value = raw.trim(); if (!value) return;
     const me = ++run.current, u = firstUrl(value), id = youtubeId(u), alone = u && value.replace(u.href, "").trim().length < 200;
     const src = { title: "", text: alone ? "" : value, extra: [...(alone ? [{ text: value, weight: 1.2 }] : []), ...(u && !id && alone ? [{ text: urlWords(u) + "\n" + u.href, weight: 1.5 }] : [])] };
@@ -820,7 +820,7 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
     }
     setBusy(""); const now = { ...info, title: src.title }; show(src, now);
     const known = u && !id && readCited(index, src).items.some((f) => f.score >= 100);   // a shop page that is in the catalog
-    if (id && aiKey && !/private/.test(info.note || "")) {   // the description helps Gemini spell models, but isn't waited for long
+    if (id && aiKey && !hold && !/private/.test(info.note || "")) {   // the description helps Gemini spell models, but isn't waited for long
       await Promise.race([more(now, true), new Promise((r) => setTimeout(r, 20000))]);
       if (run.current === me || (run.current === me + 1 && !watching.current)) see(id, src.title, info.short, aiKey, ["title", "read"]);
     } else if (info.url && !info.note && !known) more(now); else if (known) setState((x) => ({ ...x, read: true }));
@@ -835,7 +835,7 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
     } catch { if (run.current === me) setState((x) => ({ ...x, failed: true, note: was.video ? "The description couldn't be read. Open it in YouTube, copy its text and paste it above." : "The page couldn't be read. Copy its text and paste it above." })); }
     if (run.current === me) { setBusy(""); if (!then) setProg(null); }
   };
-  useEffect(() => { if (first) look(first); }, []);
+  useEffect(() => { if (first) look(first, held); }, []);   // a link that opened the app may come from any website, so it alone never spends the Gemini allowance
   const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) { setText(t); look(t); } } catch { const el = document.getElementById("vf-link"); if (el) el.focus(); } };
   const list = (eye && eye.list) || [], same = (a, b) => (a.item && b.item ? a.item.id === b.item.id : a.name.toLowerCase() === b.name.toLowerCase());
   const s = state && { ...state, cited: state.cited.filter((c) => !list.some((p) => same(p, c))), items: state.items.filter((f) => !list.some((p) => p.item && p.item.id === f.item.id)) };
@@ -864,6 +864,7 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
     <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find products</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; stopWatch(); setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
     {!s && !busy && <p className="vf-fine">Links are opened by Jina Reader (r.jina.ai), a free public service that sends back the page's text. It sees the link, so don't use private ones. It isn't an AI chat and costs nothing.{aiKey ? " YouTube videos are also watched by Google Gemini with your key." : ""}</p>}
     {!aiKey && !busy && (adding ? <AiSetup onSave={addAi} onCancel={() => setAdding(false)} /> : <Btn icon={Eye} onClick={() => setAdding(true)}>Find products said or shown in videos</Btn>)}
+    {s && s.video && aiKey && !eye && !busy && !prog && <Btn icon={Eye} className="main" onClick={() => { const v = firstUrl(s.url); if (v) see(youtubeId(v), s.title, s.short); }}>Watch it with Gemini</Btn>}
     {prog && <Progress {...prog} pace={pace.current} />}
     <div role="status" className="vf-find-out">
       {s && s.title && <p className="vf-heard"><b>{s.title}</b>{s.by && <small>{s.by}</small>}</p>}
@@ -1586,7 +1587,7 @@ export default function VoltFlow() {
   }, []);
   /* Android: "Share" in YouTube or a browser can send the link here (see share_target in the manifest). */
   const [shared, setShared] = useState(() => { const q = new URLSearchParams(window.location.search), t = ["title", "text", "url"].map((k) => q.get(k) || "").filter((x, i, a) => x && a.indexOf(x) === i).join("\n").slice(0, 5000); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); return t; });
-  useEffect(() => { if (shared && catalog && hydrated) { setSheet({ type: "link", first: shared }); setShared(""); } }, [shared, catalog, hydrated]);
+  useEffect(() => { if (shared && catalog && hydrated) { setSheet({ type: "link", first: shared, held: true }); setShared(""); } }, [shared, catalog, hydrated]);
   /* One step in the browser's history per open sheet, so Android's Back closes them one at a time. */
   const depth = depthOf(sheet), steps = useRef(0), own = useRef(false);
   useEffect(() => {
@@ -1669,7 +1670,7 @@ export default function VoltFlow() {
       onSimilar={findSimilar} comparing={extra.compare.includes(sheet.item.id)} onCompare={compare} onList={() => push({ type: "list", id: sheet.item.id })} />}
     {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
     {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onSeek={(t) => push({ type: "seek", product: t })} onHunt={() => setSheet({ type: "hunt" })} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
-    {sheet.type === "link" && catalog && <LinkSheet key={`${sheet.first}|${aiReady}`} aiKey={aiKey} onAiKey={saveAiKey} onSeek={(t) => push({ type: "seek", product: t.slice(0, 90) })} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref(SHOW_ALL); setQuery(q); closeAll(); }} />}
+    {sheet.type === "link" && catalog && <LinkSheet held={!!sheet.held} key={`${sheet.first}|${aiReady}`} aiKey={aiKey} onAiKey={saveAiKey} onSeek={(t) => push({ type: "seek", product: t.slice(0, 90) })} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref(SHOW_ALL); setQuery(q); closeAll(); }} />}
     {sheet.type === "seek" && catalog && <SeekSheet product={sheet.product} quest={quest} catalog={catalog} aiKey={aiKey} hasKey={!!ghKey} pace={seekPace.current} prefs={prefs} onAiKey={saveAiKey} onSetup={() => push({ type: "hunt", setup: "" })} onSeek={seekShop} onOpen={openItem} onClose={close} />}
     {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}

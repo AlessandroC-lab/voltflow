@@ -3,7 +3,7 @@
 import { tidy } from "./tidy.mjs";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { loadFound, readPage, isSame } from "./add-shops.mjs";
+import { loadFound, readPage, isSame, requested } from "./add-shops.mjs";
 
 const OUT = new URL("../public/catalog.json", import.meta.url);
 // "rated": the store's Trustpilot average (December 2026), noted only when it is below 3.5. The app shows it on the card.
@@ -71,7 +71,7 @@ async function get(url) {
   }
 }
 
-const clean = (h) => String(h || "").replace(/<(script|style|video)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|div|tr|td)>|<br[^>]*>/gi, " \n ").replace(/<[^>]*>/g, " ")
+const clean = (h) => String(h || "").slice(0, 40000).replace(/<(script|style|video)[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|h\d|div|tr|td)>|<br[^>]*>/gi, " \n ").replace(/<[^>]*>/g, " ")
   .replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&quot;|&#34;/g, '"').replace(/&#39;|&rsquo;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&deg;/g, "°").replace(/&[a-z]+;|&#\d+;/gi, " ").replace(/[ \t\u00a0]+/g, " ");
 const clip = (s, n) => { s = s.replace(/\s+/g, " ").trim(); if (s.length <= n) return s; const c = s.slice(0, n - 1); const i = c.lastIndexOf(" "); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[\s,;:.–-]+$/, "") + "…"; };
 const uniq = (a) => [...new Set(a)];
@@ -201,7 +201,7 @@ function convert(p, shop, fx) {
   if (/battery (is )?not included|no battery|without battery/i.test(body)) cav.push("Battery not included.");
   if (/without headers|headers? not soldered|unsoldered|soldering (is )?required/i.test(body)) cav.push("Some soldering needed.");
   if (several) cav.push("Price is for the cheapest version in stock.");
-  if (shop.origin === "eu_store") cav.push("The shop doesn't state where parcels are sent from.");
+  if (shop.found) cav.push("This shop was found by a web search. Check it before you pay."); else if (shop.origin === "eu_store") cav.push("The shop doesn't state where parcels are sent from.");
   if (shop.origin === "non_eu") cav.push(`Ships from outside the EU, so delivery can be slow${price <= 150 ? " and import fees apply" : " and normal tariffs apply"}.`);
   if (!cav.length) cav.push("Check shipping cost to Italy before ordering.");
   const sp = specs(category, title, body, type); if (ear) sp.connectivity = uniq([wireless ? "Bluetooth" : "Wired", ...sp.connectivity.split(", ").filter((x) => (wireless ? /USB-C/ : /mm|MMCX|USB-C/).test(x))]).slice(0, 4).join(", ");
@@ -283,7 +283,7 @@ try {
 
 /* A search started by hand can be for one category: then only the shops that sell it are read. Any read in the last ten minutes are left alone. */
 const ONE = { "Cool Tech": "cool_tech", "ESP32": "esp32", "LoRa / RF": "lora_rf", "Earphones": "audio", "Arduino / Pico": "arduino_pico", "Displays / HID": "displays_hid", "Sensors / Tools": "tools_robotics" }[process.env.CATEGORY];
-const asked = process.env.REQUEST ? loadFound().last : null, byHand = !!process.env.CATEGORY, sells = new Set(old.items.filter((i) => i.category === ONE).map((i) => i.merchant));
+const asked = requested() ? loadFound().last : null, byHand = !!process.env.CATEGORY, sells = new Set(old.items.filter((i) => i.category === ONE).map((i) => i.merchant));
 const due = asked ? SHOPS.filter((s) => s.found && asked.results.some((r) => r.ok && r.host === s.host)) : SHOPS.filter((s) => (!ONE || sells.has(s.name)) && !(byHand && Date.now() - Date.parse((old.shops[s.name] || {}).checkedAt) < 10 * 60e3));
 if (!due.length && !asked) { console.log("Those shops were read minutes ago; nothing to do."); process.exit(0); }
 console.log(`Reading ${due.length} of ${SHOPS.length} shops`);
@@ -340,7 +340,7 @@ function alreadySold(all) {
 const ready = parts.flat().map((i) => (i.picked ? i : tidy(i))).filter(Boolean), sold = alreadySold(ready);
 const taken = new Set(), items = [], merged = [], owner = new Map(), variants = new Set();
 for (const i of ready.filter((i) => i.picked || !RESELLERS.has(i.merchant) || !sold(i)).sort((a, b) => better(a) - better(b))) {
-  const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
+  const k = sameKeys(i), hit = !i.picked && k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
   if (!hit) k.forEach((x) => { taken.add(x); owner.set(x, i); });
 }
 for (const i of variants) if (!/cheapest version/.test(i.caveat)) i.caveat = clip(`Also sold in other versions. ${i.caveat}`, 190);

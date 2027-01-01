@@ -28,7 +28,7 @@ jobs:
     outputs: { publish: "${{ github.event_name != 'schedule' || steps.due.outputs.read == 'yes' }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: main, fetch-depth: 2 }
+        with: { ref: main, fetch-depth: 2, persist-credentials: false }   # the step that reads shops must not be able to write here
       - name: Is a search due?
         id: due
         env: { EVENT: "${{ github.event_name }}" }
@@ -41,17 +41,19 @@ jobs:
           echo "read=$read" | tee -a "$GITHUB_OUTPUT"
       - name: Read shop feeds
         if: steps.due.outputs.read == 'yes'
-        env: { CATEGORY: "${{ inputs.category }}", REQUEST: "${{ inputs.request }}" }
+        env: { CATEGORY: "${{ inputs.category }}" }
         run: |
-          if [ -n "$REQUEST" ]; then node scripts/add-shops.mjs; fi
+          node scripts/add-shops.mjs
           node scripts/update-catalog.mjs
       - name: Save the catalog
         if: steps.due.outputs.read == 'yes'
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
+          gh auth setup-git
           git add public/catalog.json public/found.json
           git diff --cached --quiet && exit 0
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Catalog update"
-          git push || { git pull --rebase && git push; }
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
       - if: github.event_name != 'schedule' || steps.due.outputs.read == 'yes'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: public }
