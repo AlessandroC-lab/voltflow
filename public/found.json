@@ -1,1 +1,8 @@
-{"shops":[],"last":null}
+{
+ "shops": [],
+ "last": {
+  "id": "smoketest0001",
+  "removed": "no-such-shop.example",
+  "results": []
+ }
+}
