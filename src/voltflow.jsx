@@ -70,10 +70,11 @@ function httpsUrl(v) {
   } catch { return null; }
 }
 const hostOf = (u) => { const x = httpsUrl(u); return x ? x.hostname.replace(/^www\./, "") : ""; };
-/* Landed cost. Fees apply to non-EU parcels up to €150; above that the normal tariff applies. */
+/* Landed cost. Fees apply to non-EU parcels up to €150; above that VAT is charged on import, and the normal tariff on top. */
+const withVat = (n) => Math.round(n * (1 + VAT_IT) * 100) / 100, span = (a, b) => (eur(a) === eur(b) ? eur(a) : `${eur(a)}–${eur(b)}`);
 function landed(item, includeEuFees) {
   if (!includeEuFees || item.originZone !== "non_eu") return { kind: "none", low: item.priceEur, high: item.priceEur };
-  if (item.priceEur > EU_LIMIT) return { kind: "tariff", low: item.priceEur, high: item.priceEur };
+  if (item.priceEur > EU_LIMIT) return { kind: "tariff", low: withVat(item.priceEur), high: withVat(item.priceEur) };
   return { kind: "fees", low: item.priceEur + UPLIFT_LOW, high: item.priceEur + UPLIFT_HIGH };
 }
 function effectiveMaxPrice(item, includeEuFees, vatMode = "full") {
@@ -588,7 +589,7 @@ const saleOf = (item) => { const m = item.pros.join(" ").match(/Listed at (\d+)%
 function LandedNote({ item, prefs }) {
   const l = landed(item, prefs.includeEuFees);
   if (l.kind === "fees") return <span className="vf-land">{eur(l.low)}–{eur(l.high)} landed, est.</span>;
-  if (l.kind === "tariff") return <span className="vf-land">Normal tariff applies (&gt;€150)</span>;
+  if (l.kind === "tariff") return <span className="vf-land">{eur(l.high)} with 22% VAT, est. Normal tariff applies (&gt;€150)</span>;
   return <span className="vf-sub">{item.originZone === "non_eu" ? "import fees not included" : (item.originZone === "eu_store" ? "no import fee expected" : "no extra import fee")}</span>;
 }
 
@@ -647,10 +648,12 @@ function PreviewSheet({ item, saved, prefs, comparing, onClose, onWish, onPhoto,
         <tr><th scope="row">EU handling fee<small>per item, since 1 November 2026</small></th><td>+{eur(HANDLING_EUR)}</td></tr>
         <tr><th scope="row">22% VAT on those charges<small>on the duty only, or on both</small></th><td>+{eur(DUTY_EUR * VAT_IT)} to +{eur((DUTY_EUR + HANDLING_EUR) * VAT_IT)}</td></tr>
         <tr className="sum"><th scope="row">Estimated total</th><td>{eur(l.low)} to {eur(l.high)}</td></tr></>}
-      {l.kind === "tariff" && <tr className="sum"><th scope="row">Import charges</th><td>Normal tariff applies (&gt;€150)</td></tr>}
+      {l.kind === "tariff" && <>
+        <tr><th scope="row">22% VAT on import<small>on the price, for parcels over €150</small></th><td>+{eur(l.high - item.priceEur)}</td></tr>
+        <tr className="sum"><th scope="row">Estimated total<small>plus the normal customs tariff</small></th><td>{eur(l.high)}</td></tr></>}
       {l.kind === "none" && <tr className="sum"><th scope="row">Import charges</th><td>{item.originZone === "non_eu" ? "Estimate is switched off" : ORIGINS[item.originZone].note}</td></tr>}
     </tbody></table>
-    {item.originZone === "non_eu" && <p className="vf-fine">An estimate, not tax advice. It leaves out courier shipping and any separate national fee, and assumes the base price already includes Italian VAT on the goods. If the shop doesn't charge VAT at checkout, expect 22% more on the price itself.</p>}
+    {item.originZone === "non_eu" && <p className="vf-fine">An estimate, not tax advice. It leaves out courier shipping and any separate national fee, and {l.kind === "tariff" ? "customs duty, which depends on the product. If the shop already charges Italian VAT at checkout, the total is lower." : "assumes the base price already includes Italian VAT on the goods. If the shop doesn't charge VAT at checkout, expect 22% more on the price itself."}</p>}
     <h4>Worth knowing</h4>
     <ul className="vf-pros">{item.pros.map((p, i) => <li key={i}><Icon as={Check} size={16} />{p}</li>)}<li className="con"><Icon as={AlertCircle} size={16} />{item.caveat}</li></ul>
     <h4>Source</h4>
@@ -671,7 +674,7 @@ function BudgetSheet({ prefs, setPref, onClose }) {
     <div className="vf-pick">{PRESETS.map((p) => <button type="button" key={p} aria-pressed={prefs.maxPrice === p} onClick={() => set(p)}>€{p}</button>)}<button type="button" aria-pressed={prefs.maxPrice === null} onClick={() => set(null)}>Any</button></div>
     <Toggle on={prefs.includeEuFees} onChange={(v) => setPref({ includeEuFees: v })} label="EU / Italy landed cost" hint={`Adds +€${UPLIFT_LOW.toFixed(2)} to +€${UPLIFT_HIGH.toFixed(2)} to non-EU parcels up to €150`} />
     <Toggle on={prefs.stretch} onChange={(v) => setPref({ stretch: v })} label="Then show pricier ones" hint="Once you've seen everything new in your budget. Always marked." />
-    <p className="vf-fine">That is the €3 flat duty, the €2 handling fee and 22% VAT on them. Each card is checked against your limit using the {prefs.vatMode === "duty" ? "lower" : "upper"} figure. It is an estimate, not tax advice, and leaves out shipping and national fees.</p>
+    <p className="vf-fine">That is the €3 flat duty, the €2 handling fee and 22% VAT on them. Each card is checked against your limit using the {prefs.vatMode === "duty" ? "lower" : "upper"} figure. Above €150 the card counts with 22% VAT on its price, without customs duty. It is an estimate, not tax advice, and leaves out shipping and national fees.</p>
   </Sheet>;
 }
 
@@ -1024,15 +1027,15 @@ function Basket({ list, prefs, extra, setExtra, pool, onOpen, onShop }) {
   const swap = useMemo(() => new Map(b.shops.filter((s) => s.items.length === 1 && many.length && !many.includes(s.name)).map((s) => { const i = s.items[0], near = pool.filter((x) => x.category === i.category && many.includes(x.merchant) && !saved.has(x.id) && x.priceEur < i.priceEur * 1.4 && x.priceEur > i.priceEur * 0.5); return [s.name, near.length ? similarTo(i, near)[0] : null]; })), [list, pool]);
   return <>
     <div className="vf-sum"><div><small>{b.shops.length} {b.shops.length === 1 ? "order" : "orders"}, {list.length} {list.length === 1 ? "gadget" : "gadgets"}</small><strong>{eur(b.goods)}</strong></div>
-      {b.high > 0 && <div><small>Import fees, est.</small><strong className="amb">{eur(b.low)}–{eur(b.high)}</strong></div>}
+      {b.high > 0 && <div><small>Import fees, est.</small><strong className="amb">{span(b.low, b.high)}</strong></div>}
       <div><small>Shipping{b.unknown ? `, ${b.unknown} to fill in` : ""}</small><strong>{b.unknown === b.shops.length ? "€ ?" : eur(b.ship)}</strong></div></div>
     <p className="vf-fine">Everything from one shop travels in one order, so you pay that shop's shipping once. Look up its cost to Italy at checkout, type it here and the totals follow.</p>
     {b.shops.map((s) => { const total = s.goods + (s.ship || 0), near = swap.get(s.name); return <section className="vf-order" key={s.name} aria-label={`Order from ${s.name}`}>
-      <header><div><b>{s.name}</b><small>{ORIGINS[s.zone].label}, {s.items.length} {s.items.length === 1 ? "gadget" : "gadgets"}</small></div><strong>{s.high > 0 ? `${eur(total + s.low)}–${eur(total + s.high)}` : eur(total)}</strong></header>
+      <header><div><b>{s.name}</b><small>{ORIGINS[s.zone].label}, {s.items.length} {s.items.length === 1 ? "gadget" : "gadgets"}</small></div><strong>{s.high > 0 ? span(total + s.low, total + s.high) : eur(total)}</strong></header>
       <ul>{s.items.map((i) => <li key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} /><span>{i.name}</span><OutLink href={i.url}>{eur(i.priceEur)}</OutLink></li>)}</ul>
       <label className="vf-field">Shipping<span><i>€</i><input type="text" inputMode="decimal" aria-label={`Shipping from ${s.name}`} placeholder="?" defaultValue={s.ship === null ? "" : String(s.ship)} onChange={(e) => setShip(s.name, e.target.value)} /></span></label>
       {s.items.length > 1 && s.ship > 0 && <p className="vf-tip"><Icon as={Check} size={16} />Together you pay {eur(s.ship)} shipping once, not {s.items.length} times.</p>}
-      {s.over && <p className="vf-tip warn"><Icon as={AlertCircle} size={16} />This order is over €150, so normal duty applies instead of the flat fee. It isn't in the total.</p>}
+      {s.over && <p className="vf-tip warn"><Icon as={AlertCircle} size={16} />This order is over €150, so 22% VAT is added instead of the flat fee. Normal customs duty also applies and isn't in the total.</p>}
       {near && <div className="vf-tip"><Icon as={Package} size={16} /><span>You already order from {near.merchant}, and it has something similar: <button type="button" onClick={() => onOpen(near)}>{clip(near.name, 60)}, {eur(near.priceEur)}</button></span></div>}
       <div className="vf-row"><Btn icon={Plus} onClick={() => onShop(s.name)}>More from {s.name}</Btn></div>
     </section>; })}
@@ -1057,8 +1060,8 @@ function WishSheet({ list: all, gone, lists, start, prefs, extra, setExtra, pool
       {making && <NewList lists={lists} onAdd={(v) => { const n = onAddList(v); if (n) choose(n); return n; }} />}
       {name && !making && (naming === null ? <div className="vf-row"><Btn icon={Pencil} onClick={() => setNaming(name)}>Rename</Btn><Btn icon={Trash2} onClick={() => { onRemove(name); choose(null); }}>Delete list</Btn></div>
         : <form className="vf-find" onSubmit={(e) => { e.preventDefault(); setPicked(onRename(name, naming)); setNaming(null); }}><input aria-label="New name for this list" maxLength={30} value={naming} onChange={(e) => setNaming(e.target.value)} /><Btn type="submit" className="main" disabled={!naming.trim()}>Save</Btn></form>)}</>}
-    {list.length > 0 && view === "items" && <div className="vf-sum"><div><small>Base total</small><strong>{eur(sum.b)}</strong></div><div><small>Landed total, est.</small><strong className={sum.hi > sum.b ? "amb" : ""}>{sum.hi > sum.b ? `${eur(sum.lo)}–${eur(sum.hi)}` : eur(sum.b)}</strong></div></div>}
-    {sum.t && view === "items" && <p className="vf-fine">An item over €150 also pays the normal tariff, which this total leaves out.</p>}
+    {list.length > 0 && view === "items" && <div className="vf-sum"><div><small>Base total</small><strong>{eur(sum.b)}</strong></div><div><small>Landed total, est.</small><strong className={sum.hi > sum.b ? "amb" : ""}>{sum.hi > sum.b ? span(sum.lo, sum.hi) : eur(sum.b)}</strong></div></div>}
+    {sum.t && view === "items" && <p className="vf-fine">For an item over €150 from outside the EU, 22% VAT is included, but not the normal customs tariff.</p>}
     {!all.length && <p className="vf-empty">Nothing saved yet. Tap the heart on a card and it will wait for you here, ready to sort into lists and orders.</p>}
     {all.length > 0 && !list.length && <p className="vf-empty">{name} is empty. Tap a gadget below to put it here.</p>}
     {view === "shops" && list.length > 0 && <Basket key={name || ""} list={list} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onOpen={onOpen} onShop={onShop} />}

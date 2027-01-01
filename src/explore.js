@@ -48,7 +48,7 @@ export function basketOf(list, shipping, fees) {
   const shops = [...by].map(([name, items]) => {
     const goods = items.reduce((a, i) => a + i.priceEur, 0), abroad = items.some((i) => i.originZone === "non_eu"), n = items.length;
     const over = abroad && goods > fees.limit, pays = fees.on && abroad && !over;
-    const low = pays ? fees.duty * (1 + fees.vat) + fees.handling * n : 0, high = pays ? (fees.duty + fees.handling) * (1 + fees.vat) * n : 0;
+    const low = pays ? fees.duty * (1 + fees.vat) + fees.handling * n : over && fees.on ? goods * fees.vat : 0, high = over && fees.on ? goods * fees.vat : pays ? (fees.duty + fees.handling) * (1 + fees.vat) * n : 0;
     const ship = shipping[name] >= 0 ? shipping[name] : null;
     return { name, items, goods, abroad, over: over && fees.on, low, high, ship, zone: items[0].originZone };
   }).sort((a, b) => b.items.length - a.items.length || b.goods - a.goods);
