@@ -1,8 +1,27 @@
 {
  "shops": [],
  "last": {
-  "id": "smoketest0001",
-  "removed": "no-such-shop.example",
-  "results": []
+  "id": "032d5v6i0l1l3v",
+  "at": "2027-01-01T20:07:45.831Z",
+  "results": [
+   {
+    "host": "shop.pimoroni.com",
+    "name": "Pimoroni",
+    "ok": false,
+    "known": true,
+    "eu": false,
+    "url": "https://shop.pimoroni.com/products/pmw3901-optical-flow-sensor-breakout",
+    "why": "it's out of stock there"
+   },
+   {
+    "host": "thepihut.com",
+    "name": "The Pi Hut",
+    "ok": false,
+    "known": true,
+    "eu": false,
+    "url": "https://thepihut.com/products/pmw3901-optical-flow-sensor-breakout",
+    "why": "it's out of stock there"
+   }
+  ]
  }
 }
