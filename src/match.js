@@ -16,7 +16,7 @@ const isModel = (t) => t.length >= 3 && /\d/.test(t) && /[a-z]/.test(t) && !SPEC
 const isNumber = (t) => /^\d+(\.\d+)?$/.test(t);
 
 /* Same words however they are written: II = 2, "Dev Board" = "Devboard", "RG 35XXPro" = "RG35XX Pro". */
-export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/([a-z0-9])\+(?=[\s,;:)]|$)/gi, "$1 plus").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero").replace(/\b(mpu|bme|bmp|pmw|paa|vl|icm|lsm|bno|ina|scd|sgp|sht|dht|tmc|drv|max|hx|mlx|apds|tcs|ads|mcp|sr|hc-sr)[- ](\d{2,5}[a-z]?\w*)\b/gi, "$1$2"))
+export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/([a-z0-9])\+(?=[\s,;:)]|$)/gi, "$1 plus").replace(/([a-z0-9]) \+(?=\s*($|[,;:)(|–-]))/gi, "$1 plus").replace(/\b([a-z]{2,4})-(\d{3,}[a-z0-9]*)\b/gi, "$1$2").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero").replace(/\b(mpu|bme|bmp|pmw|paa|vl|icm|lsm|bno|ina|scd|sgp|sht|dht|tmc|drv|max|hx|mlx|apds|tcs|ads|mcp|sr|hc-sr)[- ](\d{2,5}[a-z]?\w*)\b/gi, "$1$2"))
   .flatMap((t) => { if (ROMAN[t]) return [ROMAN[t]]; const v = t.match(/^(plus|pro|max|ultra|mini)(\d)$/); if (v) return [v[1], v[2]]; const m = t.match(/^([a-z]*\d+[a-z]{0,2})(pro|max|plus|mini|ultra|lite)$/); return m ? [m[1], m[2]] : [t]; })
   .reduce((out, t) => { const p = out[out.length - 1]; if (/^(w|mah|gb|mm|inch|hz)$/.test(t) && p && isNumber(p) && t !== "w" || (t === "w" && p && +p >= 15)) out[out.length - 1] = p + t; else out.push(t); return out; }, []);
 
@@ -118,7 +118,8 @@ const MAKER_SHELF = new Set(["esp32", "lora_rf", "arduino_pico", "displays_hid",
 export const partOf = (name) => words(name).find((w) => w.length >= 6 && /^[a-z]{2,6}\d{2,}[a-z0-9]*$/.test(w) && !CONTROLLER.test(w) && !SPEC.test(w)) || "";
 export function withPart(items, name) {
   const part = partOf(name); if (!part) return null;
-  const rows = items.filter((i) => MAKER_SHELF.has(i.category)).map((item) => ({ item, t: words(item.name) })).filter((r) => r.t.some((w) => w === part || (w.startsWith(part) && w.length <= part.length + 2)));
+  /* Only bare modules: "T-Embed CC1101" is a whole device that happens to have the chip. */
+  const rows = items.filter((i) => MAKER_SHELF.has(i.category) && /\b(breakout|sensor[ei]?|modul[eo]|unit|scheda|accel\w*|gyro\w*|transceiver|driver|hat)\b/i.test(i.name) && !/\b(for|per) (?!(raspberry|arduino|esp32|micro))/i.test(i.name)).map((item) => ({ item, t: words(item.name) })).filter((r) => r.t.some((w) => w === part || (w.startsWith(part) && w.length <= part.length + 2)));
   return rows.length ? rows.sort((a, b) => b.t.includes(part) - a.t.includes(part) || a.t.length - b.t.length || a.item.priceEur - b.item.priceEur)[0].item : null;
 }
 /* Catalog products of a described kind, like "ESP32 drone": every word must be in the name. */
@@ -139,19 +140,41 @@ export function clashes(line, why, item) {
   const has = words(item.name), next = t[at + w.length], own = words(item.brand).some((b) => w.includes(b));
   return (!own && at > 0 && otherMaker(t[at - 1], item)) || (!!next && !has.includes(next) && ((CHIP.test(next) && has.some((x) => CHIP.test(x))) || (VERSION.has(next) && next.length > 1) || /^\d(\.\d)?$/.test(next)));
 }
-const PARTS = set("case cable adapter stand strap battery tips keycap bumper clone firmware dock lens"), SPARE = set("remote telecomando handle grip pouch skin film glass vetro pellicola cinturino supporto batteria caricabatterie ricambio spare parts accessory accessories refurbished ricondizionato ricondizionata usato used");
-/* Words that make a listing something for the product, not the product. */
-export const spareFor = (wanted, name) => { const asked = new Set(words(wanted)); return words(name).some((x) => SPARE.has(x) && !asked.has(x)) || (/\b(battery charger|spare battery|replacement|charger for|battery for)\b/i.test(name) && !asked.has("battery") && !asked.has("charger")) || (/\bbatter(y|ies)\b/i.test(name) && !asked.has("battery") && !/\b(with|life|hours?|\d+ ?h|\d+ ?mah|long)\b/i.test(name)); };
+/* Words that make a listing something for the product, a book about it or a used one, not the product itself. */
+const PARTS = set("case cable adapter stand strap battery tips keycap bumper clone firmware dock lens book"), SPARE = set("remote telecomando handle grip pouch skin film glass vetro pellicola cinturino supporto caricabatterie folio wallet pdf isbn ricambio spare parts accessory accessories protector docking ebook ebooks guide guida manual manuale handbook sticker decal refurbished refurb renewed reconditioned preowned used ricondizionato ricondizionata rigenerato rigenerata usato usata");
+const EDITION = set("signature oled deluxe elite kids slim fold flip ti super edge fe adv advanced");
+export const spareFor = (wanted, name) => {
+  const asked = new Set(words(wanted)), kinds = new Set([...asked].map((x) => ACCESSORY[x]).filter(Boolean)), n = String(name);
+  if (words(n).some((x) => !asked.has(x) && (SPARE.has(x) || (x !== "batteries" && ACCESSORY[x] !== "battery" && PARTS.has(ACCESSORY[x]) && !kinds.has(ACCESSORY[x]))))) return true;
+  if (/\b(pre-owned|e-book|open box|second hand|seconda mano|replacement|tempered)\b/i.test(n)) return true;
+  if (/\bchargers?\b/i.test(n) && !kinds.has("charger") && !/\d ?w\b/i.test(wanted)) return true;   // "Nexode 65W" is a charger by itself, "Smart Band 9" isn't
+  /* "30 h battery life" and "with battery" describe the product; any battery left after that is what is being sold. */
+  return !kinds.has("battery") && /batter(y|ies|ia|ie)\b/i.test(n.replace(/\b(with|con)\b[^,|(–]*?batter\w+/gi, " ").replace(/\d+ ?(h|hours?|ore)\b( di| of)?[^,|(–]{0,12}batter\w+/gi, " ").replace(/batter(y|ia) ?life/gi, " "));
+};
+/* "Switch 2" alone could be a wall switch: without a maker or a telling word there is nothing to go by. */
+export const vague = (wanted, brand = "") => { const own = new Set(words(brand)), w = words(wanted); return !w.some((x) => own.has(x)) && w.every((x) => DESCR.has(x) || ACCESSORY[x] || isNumber(x) || SPEC.test(x) || x.length < 2); };
 /* One shop listing against the product asked for: the whole model name in one piece, no other version after it, and not an accessory for it. */
 export function isListing(wanted, name, brand = "") {
   const own = new Set(words(brand)), all = words(name); let w = words(wanted).filter((x) => !own.has(x) && !DESCR.has(x)); if (w.join("").length < 3) w = words(wanted).filter((x) => !own.has(x));   // "Nothing Ear (a)"
+  /* An accessory that was asked for may stand anywhere: "Flipper Zero case" is a "Flipper Zero Silicone Case". */
+  const extra = w.filter((x) => PARTS.has(ACCESSORY[x])); if (extra.length && extra.length < w.length) { if (!extra.every((x) => all.some((y) => ACCESSORY[y] === ACCESSORY[x]))) return false; w = w.filter((x) => !extra.includes(x)); }
   const t = all.filter((x) => !own.has(x) && (!DESCR.has(x) || w.includes(x) || /^(for|per|with|con)$/.test(x)));
-  if (!w.length || (w.length === 1 && w[0].length < 3) || w.every((x) => ACCESSORY[x])) return false;
-  if (spareFor(wanted, name)) return false;
+  if (!w.length || (w.length === 1 && w[0].length < 3) || w.every((x) => ACCESSORY[x]) || spareFor(wanted, name) || vague(wanted, brand)) return false;
   const maker = words(wanted)[0]; if (own.size && !own.has(maker) && !all.includes(maker) && !w.includes(maker)) return false;
-  const at = t.findIndex((_, n) => w.every((x, k) => t[n + k] === x)); if (at < 0) return false;
-  const next = t[at + w.length], asked = new Set(words(wanted));
-  if (next && ((VERSION.has(next) && next.length > 1) || /^\d(\.\d)?$/.test(next))) return false;
-  if (t.slice(0, at).some((x) => /^(for|per|with|con)$/.test(x))) return false;
-  return !all.some((x) => !asked.has(x) && ((PARTS.has(ACCESSORY[x]) && all.indexOf(x) < all.indexOf(w[0])) || SPARE.has(x)));
+  /* Spaces don't count: "Hero 13" is "HERO13". The match must still start and end where words do. */
+  const goal = w.join(""); let at = -1, end = -1;
+  for (let n = 0; n < t.length && at < 0; n++) { let got = ""; for (let k = n; k < t.length && got.length < goal.length; k++) { got += t[k]; if (got === goal) { at = n; end = k + 1; break; } } }
+  if (at < 0) return false;
+  const next = t[end], asked = new Set(words(wanted));
+  if (next && !asked.has(next) && ((VERSION.has(next) && next.length > 1) || EDITION.has(next) || /^\d(\.\d)?$/.test(next))) return false;
+  const letter = (String(name).match(/\(([a-z])\)/i) || [])[1]; if (letter && !asked.has(letter.toLowerCase())) return false;   // "Ear (a)" isn't the "Ear"
+  if (t.slice(0, at).filter((x) => !/^\d/.test(x)).length > 1) return false;   // "Modern Leather Folio iPhone 17"
+  return !all.slice(0, all.indexOf(t[at])).some((x) => /^(for|per|with|con|by|on|without|compatible)$/.test(x));
+}
+/* The catalog's product for a name the other rules missed because it is written differently. */
+const tight = new WeakMap(), squeeze = (x) => words(x).join("");
+export function listed(items, wanted) {
+  const core = words(wanted).filter((x) => !DESCR.has(x)).slice(-1)[0]; if (!core || words(wanted).length < 2) return null;
+  const rows = items.filter((i) => { let t = tight.get(i); if (!t) tight.set(i, (t = squeeze(i.name))); return t.includes(core); }).filter((i) => !otherMaker(wanted, i) && isListing(wanted, i.name, i.brand) && (words(i.brand).some((b) => words(wanted).includes(b)) || words(wanted).some((x) => isModel(x) && x.length > 4)));
+  return rows.sort((a, b) => a.name.length - b.name.length || a.priceEur - b.priceEur)[0] || null;
 }

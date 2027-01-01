@@ -31,7 +31,7 @@ test("F3 a broken import file changes nothing and says why", async () => {
 });
 test("F1 on a first visit the welcome message doesn't cover Import JSON", async () => {
   const a = await open(); await a.page.getByText("Welcome! Swipe up", { exact: false }).waitFor(); await a.page.getByRole("button", { name: /^Wishlist/ }).click();
-  const box = await a.dialog().getByText("Import JSON", { exact: true }).boundingBox(), top = await a.page.evaluate(([x, y]) => document.elementFromPoint(x, y).textContent, [box.x + box.width / 2, box.y + box.height / 2]); assert.equal(top.trim(), "Import JSON"); await a.close();
+  const box = await a.dialog().getByText("Import JSON", { exact: true }).boundingBox(), top = await a.page.evaluate(([x, y]) => (document.elementFromPoint(x, y).closest("label, .vf-toast") || document.body).textContent, [box.x + box.width / 2, box.y + box.height / 2]); assert.equal(top.trim(), "Import JSON"); await a.close();
 });
 test("F3 importing the same gadget twice adds it once", async () => {
   const a = await open({ store: RETURNING }); await a.page.getByRole("button", { name: /^Wishlist/ }).click(); await upload(a, "Import JSON", JSON.stringify([ITEMS[0], ITEMS[0], { name: "x" }])); await a.page.getByText("1 added, 1 already saved, 1 not valid").waitFor(); assert.deepEqual(await wishes(a), ["qa-a"]); await a.close();

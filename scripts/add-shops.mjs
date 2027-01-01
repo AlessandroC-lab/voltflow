@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { lookup } from "node:dns/promises";
 import { connect } from "node:net";
 import { pathToFileURL } from "node:url";
-import { buildModels, identify, isListing, otherMaker, spareFor, words } from "../src/match.js";
+import { buildModels, identify, isListing, otherMaker, spareFor, vague, words } from "../src/match.js";
 
 const FILE = new URL("../public/found.json", import.meta.url), MAX_SHOPS = 40;
 const UA = { "User-Agent": "voltflow-catalog/1.0 (personal catalog)", "Accept-Language": "it-IT,it;q=0.9,en;q=0.8" };
@@ -79,14 +79,16 @@ export function productOn(html) {
 }
 /* Is it the very product that was asked for, and not another version or an accessory? */
 export function isSame(wanted, p) {
-  const item = { id: "x", name: p.name, brand: p.brand || p.name.split(" ")[0], merchant: "", priceEur: 1 };
+  if (spareFor(wanted, p.name) || vague(wanted, p.brand)) return false;
   if (isListing(wanted, p.name, p.brand)) return true;
-  return !spareFor(wanted, p.name) && !/\b(custodia|cover|case|per|for)\b/i.test(p.name.slice(0, 40)) && !!identify(buildModels([item]), wanted) || (!otherMaker(wanted, item) && !!identify(buildModels([{ ...item, name: p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name }]), wanted));
+  if (/\b(custodia|cover|case|per|for)\b/i.test(p.name.slice(0, 40))) return false;
+  const item = { id: "x", name: p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name, brand: p.brand || p.name.split(" ")[0], merchant: "", priceEur: 1 };
+  return !otherMaker(wanted, item) && !!identify(buildModels([item]), wanted);
 }
 async function readFeed(host) { try { const j = await (await open(`https://${host}/products.json?limit=5&country=IT`, host)).json(); return Array.isArray(j.products) && j.products.length > 0; } catch { return false; } }
 async function shopifyPage(host, wanted, url) {
   const tries = url && /\/products\/[^/?#]+/.test(url) ? [url.match(/\/products\/([^/?#]+)/)[1]] : [];
-  try { const j = await (await open(`https://${host}/search/suggest.json?q=${encodeURIComponent(wanted)}&resources[type]=product&resources[limit]=8`, host)).json(); tries.push(...j.resources.results.products.filter((p) => isSame(wanted, { name: text(p.title, 140), brand: text(p.vendor, 30) })).map((p) => p.handle)); } catch { /* no search */ }
+  try { const j = await (await open(`https://${host}/search/suggest.json?q=${encodeURIComponent(wanted)}&resources[type]=product&resources[limit]=8`, host)).json(); tries.push(...j.resources.results.products.filter((p) => isSame(wanted, { name: text(p.title, 140), brand: text(p.vendor, 30) })).sort((a, b) => a.title.length - b.title.length).map((p) => p.handle)); /* the plainest name first, before kits */ } catch { /* no search */ }
   for (const h of [...new Set(tries)].slice(0, 6)) {
     try { const { product: p } = await (await open(`https://${host}/products/${encodeURIComponent(decodeURIComponent(h))}.json?country=IT`, host)).json(); if (isSame(wanted, { name: text(p.title, 140), brand: text(p.vendor, 30) })) return `https://${host}/products/${p.handle}`; } catch { /* next one */ }
   }

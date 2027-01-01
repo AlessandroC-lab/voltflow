@@ -9,7 +9,7 @@ import { readCited, twinOf } from "./cite.js";
 import { nearby, ofKind } from "./match.js";
 import { watch, recheck, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { findShops, fetchFound } from "./shops.js";
-import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, shopsFor } from "./hunt.js";
+import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, newest as newestRun, shopsFor } from "./hunt.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -172,6 +172,17 @@ function similarTo(item, items) {
   return items.filter((i) => i.id !== item.id).map((i) => [(i.category === item.category ? 2 : 0) + (i.svgVariant === item.svgVariant ? 1 : 0) + hits(chip, i.specs.chipOrDriver, 2.5) + hits(name, i.name, 1) + hits(con, i.specs.connectivity, 0.3) - Math.min(2, Math.abs(Math.log(i.priceEur / item.priceEur))), i])
     .filter((x) => x[0] > 2.5).sort((a, b) => b[0] - a[0]).slice(0, 8).map((x) => x[1]);
 }
+
+/* What changed between two versions of the wishlist, and applying that to another tab's version. An edit never brings back something removed there. */
+function changesIn(was, now) {
+  const old = new Map(was.map((i) => [i.id, JSON.stringify(i)])), ids = new Set(now.map((i) => i.id));
+  return { add: now.filter((i) => !old.has(i.id)), edit: now.filter((i) => old.has(i.id) && old.get(i.id) !== JSON.stringify(i)), gone: was.filter((i) => !ids.has(i.id)).map((i) => i.id) };
+}
+const applyChanges = (list, { add, edit, gone }) => {
+  const e = new Map([...add, ...edit].map((i) => [i.id, i])), out = list.filter((i) => !gone.includes(i.id)).map((i) => e.get(i.id) || i);
+  return [...add.filter((a) => !out.some((i) => i.id === a.id)), ...out];
+};
+const savedIn = (value) => (Array.isArray(value) ? value : []).map(validateSaved).filter(Boolean);
 
 /* ───────────── Storage: window.storage with an in-memory fallback ───────────── */
 const hasStorage = () => typeof window !== "undefined" && !!window.storage && typeof window.storage.get === "function";
@@ -617,7 +628,7 @@ function PreviewSheet({ item, saved, prefs, comparing, onClose, onWish, onPhoto,
   const l = landed(item, prefs.includeEuFees);
   const low = l.kind === "fees", specs = item.specs;
   const rows = [["Brand", item.brand], ["Model / SKU", item.mpn || "—"], [item.category === "cool_tech" ? "Key figures" : item.category === "audio" ? "Driver" : "Chip / driver", specs.chipOrDriver], ["Connectivity", specs.connectivity], [item.category === "cool_tech" || item.category === "audio" ? "Features" : "I/O and features", specs.ioOrFeature], ["Power", specs.power]];
-  return <Sheet title="Anteprima" onClose={onClose}>
+  return <Sheet title="Preview" onClose={onClose}>
     <div className="vf-pv" style={{ "--hue": CATS[item.category].hue }}><div className="vf-glow" /><Visual item={item} photo={saved && saved.photo} exportMode={prefs.externalImgMode} /></div>
     <div style={{ "--hue": CATS[item.category].hue }}><Badges item={item} /></div>
     <h3 className="vf-title">{item.name}</h3><p>{item.hook}</p>
@@ -1203,8 +1214,10 @@ export default function VoltFlow() {
   useEffect(() => { if (!toastMsg) return; const t = setTimeout(() => setToast(null), toastMsg.ms || 5000); return () => clearTimeout(t); }, [toastMsg]);
   /* Messages nobody asked for wait until the current one is gone. */
   const waiting = useRef([]), talking = useRef(false);
-  const later = useCallback((msg, action, ms = 7000) => { const m = { msg, action, ms, id: Date.now() + Math.random() }; if (talking.current) waiting.current.push(m); else { talking.current = true; setToast(m); } }, []);
-  useEffect(() => { talking.current = !!toastMsg; if (!toastMsg && waiting.current.length) { talking.current = true; setToast(waiting.current.shift()); } }, [toastMsg]);
+  const later = useCallback((msg, action, ms = 7000) => { const m = { msg, action, ms, id: Date.now() + Math.random() }; if (talking.current || latest.current.sheet) waiting.current.push(m); else { talking.current = true; setToast(m); } }, []);
+  /* Messages nobody asked for, like the welcome, wait while a sheet is open: they would cover its buttons. */
+  useEffect(() => { talking.current = !!toastMsg; if (!toastMsg && waiting.current.length && !sheet) { talking.current = true; setToast(waiting.current.shift()); } }, [toastMsg, !sheet]);
+  useLayoutEffect(() => { if (sheet) setToast((t) => (t && t.ms ? null : t)); }, [!sheet]);
   const setPref = useCallback((p) => {
     touched.current = true;
     setPrefs((c) => ({ ...c, ...p }));
@@ -1222,6 +1235,7 @@ export default function VoltFlow() {
       if (!touchedExtra.current) setExtraRaw(vx);
       const vw = (Array.isArray(w.value) ? w.value : []).map(validateSaved).filter(Boolean);
       setWishlist((cur) => [...cur, ...vw.filter((x) => !cur.some((c) => c.id === x.id))]);
+      stored.current = vw;
       const sv = { keys: strings((s.value || {}).keys), dismissed: strings((s.value || {}).dismissed), tags: strings((s.value || {}).tags) };
       baseline.current = { [KEYS.prefs]: JSON.stringify(vp || DEFAULT_PREFS), [KEYS.wishlist]: JSON.stringify(vw), [KEYS.seen]: JSON.stringify(sv), [KEYS.extra]: JSON.stringify(vx) };
       setSeen((cur) => ({ keys: [...new Set([...sv.keys, ...cur.keys])].slice(-MAX_SEEN), dismissed: [...new Set([...sv.dismissed, ...cur.dismissed])].slice(-MAX_SEEN), tags: [...sv.tags, ...cur.tags].slice(-60) }));
@@ -1236,6 +1250,7 @@ export default function VoltFlow() {
     const had = new Set(s.keys), add = [...noted.current].filter((x) => !had.has(x));
     return add.length ? { ...s, keys: [...s.keys, ...add].slice(-MAX_SEEN) } : s;
   }, []);
+  const stored = useRef([]), tabs = useRef(null);   // the wishlist as last stored, by this tab or another
   const flush = useCallback((key) => {
     clearTimeout(timers.current[key]);
     if (key === KEYS.seen && writable.current[key]) {   // closing mid-swipe: include what was just passed
@@ -1244,6 +1259,7 @@ export default function VoltFlow() {
     }
     if (!(key in pending.current)) return;
     const v = pending.current[key]; delete pending.current[key];
+    if (key === KEYS.wishlist) { const c = changesIn(stored.current, v); stored.current = v; if (tabs.current && c.add.length + c.edit.length + c.gone.length) { try { tabs.current.postMessage(c); } catch { /* only this tab */ } } }
     saveKey(key, v).then((ok) => setStorage((s) => (ok ? (s === "error" ? "ready" : s) : "error")));
   }, []);
   const persist = useCallback((key, value) => {
@@ -1258,6 +1274,32 @@ export default function VoltFlow() {
   useEffect(() => persist(KEYS.wishlist, wishlist), [wishlist, storage === "loading", persist]);
   useEffect(() => persist(KEYS.extra, extra), [extra, storage === "loading", persist]);
   useEffect(() => persist(KEYS.seen, seen), [seen, storage === "loading", persist]);
+  /* Voltflow open in another tab: take over what it saved, so neither tab overwrites the other. */
+  const adopt = useCallback((key, value) => {
+    if (!writable.current[key]) return; const busy = key in pending.current, base = (v) => { if (!busy) baseline.current[key] = JSON.stringify(v); };
+    if (key === KEYS.wishlist) return;   // its changes come one by one, below
+    else if (key === KEYS.seen && busy && value) setSeen((c) => ({ keys: [...new Set([...strings(value.keys), ...c.keys])].slice(-MAX_SEEN), dismissed: [...new Set([...strings(value.dismissed), ...c.dismissed])].slice(-MAX_SEEN), tags: c.tags }));
+    else if (busy || !value) return;
+    else if (key === KEYS.extra) { const v = validateExtra(value); base(v); setExtraRaw(v); }
+    else if (key === KEYS.prefs) { const v = validatePrefs(value); if (v) { base(v); setPrefs(v); } }
+    else if (key === KEYS.seen) { const v = { keys: strings(value.keys), dismissed: strings(value.dismissed), tags: strings(value.tags) }; base(v); setSeen(v); }
+  }, []);
+  /* Each tab tells the others exactly what it changed in the wishlist. Whole lists can't be compared: tabs don't see each other's storage at once. */
+  useEffect(() => {
+    if (storage === "loading" || typeof BroadcastChannel === "undefined") return;
+    const ch = tabs.current = new BroadcastChannel("voltflow-wishlist");
+    ch.onmessage = ({ data }) => { if (!data || !writable.current[KEYS.wishlist]) return; const c = { add: savedIn(data.add), edit: savedIn(data.edit), gone: strings(data.gone) }; stored.current = applyChanges(stored.current, c); setWishlist((cur) => applyChanges(cur, c)); };
+    return () => { ch.close(); tabs.current = null; };
+  }, [storage === "loading"]);
+  useEffect(() => {
+    const onOther = (e) => {
+      if (e.storageArea !== localStorage || !e.key) return;
+      if (e.key === KEYS.wishlist && e.newValue === null) { pending.current = {}; writable.current = {}; window.location.reload(); return; }   // all data was deleted there
+      let v = null; try { v = JSON.parse(localStorage.getItem(e.key)); } catch { return; }   // what is stored now, which may be newer than the message
+      if (e.key === KEYS.gemini) setAiKey(readAiKey(v || "")); else if (e.key === KEYS.github) setGhKey(readKey(v || "")); else adopt(e.key, v);
+    };
+    window.addEventListener("storage", onOther); return () => window.removeEventListener("storage", onOther);
+  }, [adopt]);
   useEffect(() => { if (storage === "error") toast("Saving failed. Export your wishlist to keep a copy."); }, [storage, toast]);
   useEffect(() => {
     const onHide = () => { if (document.visibilityState === "hidden") Object.values(KEYS).forEach(flush); };
@@ -1406,11 +1448,11 @@ export default function VoltFlow() {
     if (began - oldest < RECENT_MS) { say({ text: `Those shops were read ${ago(new Date(oldest).toISOString())}. Try again in ${Math.max(1, Math.ceil((RECENT_MS - began + oldest) / 60e3))} min.` }); return; }
     say({ busy: true, text: `Asking GitHub to search ${label}…` });
     try {
-      await startHunt(key, label);
+      const last = await newestRun(key); await startHunt(key, label);
       let state = null, misses = 0;
       while (live() && Date.now() - began < 12 * 60e3 && state !== "done") {
         await wait(8000); if (!live()) return;
-        try { state = await huntProgress(key, began); misses = 0; } catch (e) { if (e.key || ++misses > 5) throw e; }
+        try { state = await huntProgress(key, last); misses = 0; } catch (e) { if (e.key || ++misses > 5) throw e; }
         if (state === "failed") throw new Error("The search failed on GitHub. Your gadgets are unchanged. Try again later.");
         if (state === "running") say({ busy: true, text: `Reading the shops for ${label}…` });
       }
@@ -1431,10 +1473,10 @@ export default function VoltFlow() {
   /* Sends a request to GitHub and waits until its answer is published. */
   const askShops = async (what, live, onLoad) => {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 14), began = Date.now(), wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); let state = null, misses = 0;
-    await startRequest(ghKey, { id, ...what });
+    const last = await newestRun(ghKey); await startRequest(ghKey, { id, ...what });
     while (live() && Date.now() - began < 10 * 60e3) {
       await wait(6000); if (!live()) return null;
-      try { state = await huntProgress(ghKey, began); misses = 0; } catch (e) { if (e.key || ++misses > 5) throw e; }
+      try { state = await huntProgress(ghKey, last); misses = 0; } catch (e) { if (e.key || ++misses > 5) throw e; }
       if (state === "done") { onLoad(); for (let n = 0; n < 6 && live(); n++) { try { const f = await fetchFound(); if (f.last && f.last.id === id) return f; } catch { /* not published yet */ } await wait(4000); } }   // an older search may have been the one that ended
       if (state === "failed") throw new Error("GitHub couldn't check the shops. Your catalog is unchanged. Try again later.");
     }

@@ -24,9 +24,12 @@ async function ask(key, path, body) {
 export const start = (key, label) => ask(key, "/dispatches", { ref: "main", inputs: { category: label } });
 /* Asks the same job to check the shops found for one product, or to forget one. */
 export const request = (key, what) => ask(key, "/dispatches", { ref: "main", inputs: { request: JSON.stringify(what) } });
-/* "running", "done" or "failed" for the newest hand-started job since `since`; null while GitHub hasn't listed it yet. */
-export async function progress(key, since) {
-  const d = await ask(key, "/runs?event=workflow_dispatch&per_page=5"), run = ((d && d.workflow_runs) || []).find((x) => Date.parse(x.created_at) >= since - 60e3);
+/* The newest hand-started job right now. Asked before starting one, so an older job is never taken for the new one. */
+const runs = async (key) => ((await ask(key, "/runs?event=workflow_dispatch&per_page=5")) || {}).workflow_runs || [];
+export async function newest(key) { const r = (await runs(key)).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]; return r ? { at: Date.parse(r.created_at), id: r.id } : { at: 0, id: null }; }
+/* "running", "done" or "failed" for the job started after `before`; null while GitHub hasn't listed it yet. */
+export async function progress(key, before) {
+  const run = (await runs(key)).find((x) => { const at = Date.parse(x.created_at); return at > before.at || (at === before.at && x.id !== before.id); });
   return !run ? null : run.status !== "completed" ? "running" : run.conclusion === "success" ? "done" : "failed";
 }
 /* The shops that sell this category, and when the one read longest ago was read. */

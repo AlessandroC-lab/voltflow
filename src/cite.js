@@ -1,7 +1,7 @@
 /* Reads the products a video description or page lists: "Name - link", a link under its name, or a numbered list.
    Plain rules, no AI. Everything here comes from outside and is only ever shown as text. */
 import { findProducts, unwrap, urlWords, norm, split } from "./find.js";
-import { buildModels, mentions, identify, withPart, mostly, otherMaker, clashes, words } from "./match.js";
+import { buildModels, mentions, identify, listed, withPart, mostly, otherMaker, clashes, words } from "./match.js";
 
 const NOT_PRODUCT_HOST = /(^|\.)(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com|facebook\.com|fb\.me|threads\.net|threads\.com|bsky\.app|linkedin\.com|patreon\.com|ko-fi\.com|buymeacoffee\.com|paypal\.(com|me)|discord\.(gg|com)|t\.me|twitch\.tv|reddit\.com|spotify\.com|soundcloud\.com|epidemicsound\.com|artlist\.io|github\.com|gitlab\.com|wikipedia\.org|google\.com|goo\.gl|linktr\.ee|beacons\.ai|jina\.ai|creativecommons\.org|medium\.com|substack\.com)$/;
 const SHOP = /(^|\.)(amzn\.(to|eu|com|asia)|a\.co|link\.amazon|amazon\.[a-z.]+|aliexpress\.[a-z.]+|ebay\.[a-z.]+|ebay\.us|banggood\.com|geni\.us|kit\.co|howl\.(me|link)|bhpho\.to|bhphotovideo\.com|bestbuy\.com|walmart\.com|walmrt\.us|newegg\.[a-z.]+|pxf\.io|sjv\.io|shop-links\.co|shopstyle\.it|rstyle\.me|avantlink\.com|adafruit\.com|sparkfun\.com|seeedstudio\.com|dfrobot\.com|waveshare\.com|tindie\.com|pololu\.com|digikey\.[a-z.]+|mouser\.[a-z.]+|kickstarter\.com|crowdsupply\.com|temu\.com|temu\.to|thepihut\.com|lilygo\.cc|m5stack\.com|mediamarkt\.[a-z.]+|unieuro\.it|idealo\.[a-z.]+)$/;
@@ -81,7 +81,7 @@ export function twinOf(index, name, address) {
   const linked = address ? findProducts(index, [{ text: address, weight: 1 }]).items.find((f) => f.score >= 100) : null; if (linked) return linked.item;
   const exact = identify(known, name, address ? urlWords(new URL(address)) : ""); if (exact) return exact;
   const hit = findProducts(index, [{ text: name, weight: 1 }]).items.find((f) => !f.close && !wrongBrand(f.item) && !otherMaker(name, f.item) && sameModel(name, f.item));
-  return hit ? hit.item : withPart(index.items, name);
+  return hit ? hit.item : listed(index.items, name) || withPart(index.items, name);
 }
 /* Everything the link names: the listed products first, each with its catalog twin when there is a sure one. */
 const models = new WeakMap();
