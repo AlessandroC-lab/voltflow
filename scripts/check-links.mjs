@@ -1,6 +1,6 @@
 // Checks that From link recognises the exact model. Run: npm test
 import { buildIndex } from "../src/find.js";
-import { readCited } from "../src/cite.js";
+import { readCited, twinOf } from "../src/cite.js";
 const items = `Flipper Zero|Flipper Zero
 Flipper Zero|Flipper Zero Wifi Devboard
 Lab401|Light Messenger - POV Light Painter for Flipper Zero
@@ -26,7 +26,9 @@ UGREEN|UGREEN Nexode 100W 5-Port GaN Fast Charger
 HELTEC|HELTEC Mesh Node T114 V2 nRF52840 SX1262 GPS Meshtastic LoRaWAN 868Mhz
 ZiiGaat|ZiiGaat Odyssey Wired Earphones
 SwitchBot|SwitchBot Smart Video Doorbell
-SwitchBot|SwitchBot Hub 2`.split("\n").map((l, n) => { const [brand, name] = l.split("|"); return { id: "i" + n, brand, name, merchant: brand, priceEur: 10 + n, url: "https://shop.test/products/p" + n }; });
+SwitchBot|SwitchBot Hub 2
+Adafruit|Adafruit MPU-6050 6-DoF Accel and Gyro Sensor
+Pimoroni|VL53L1X Time of Flight (ToF) Sensor Breakout`.split("\n").map((l, n) => { const [brand, name] = l.split("|"); return { id: "i" + n, brand, name, merchant: brand, priceEur: 10 + n, category: /MPU|VL53/.test(name) ? "tools_robotics" : "cool_tech", url: "https://shop.test/products/p" + n }; });
 const index = buildIndex(items);
 const cases = `Flipper Zero > Flipper Zero
 Flipper Zero WiFi Dev Board > Flipper Zero Wifi Devboard
@@ -58,6 +60,7 @@ for (const [text, want] of cases) for (const [how, got] of [["link", readCited(i
   const names = got.map((i) => i.name);
   if (want ? names.length !== 1 || !(exact.has(want) ? names[0] === want : names[0].startsWith(want)) : names.length) fail(how, text, "→", names.join(" + ") || "nothing");
 }
+for (const [q, want] of [["MPU6050", "Adafruit MPU"], ["InvenSense MPU-6050", "Adafruit MPU"], ["ST VL53L1X ToF sensor", "VL53L1X"], ["VL53L0X", ""], ["PMW3901 optical flow sensor", ""], ["ESP32-S3", ""]]) { const i = twinOf(index, q); if (want ? !i || !i.name.startsWith(want) : i) fail("part", q, "→", i && i.name); }
 const list = readCited(index, { title: "Le migliori cuffie", text: "Iscriviti al canale: https://bit.ly/a\nAcquista qui le Moondrop Chu II DSP: https://amzn.to/1\nCodice sconto: https://shop.test/discount/X\nhttps://www.amazon.it/Elgato-Stream-Deck-MK-2/dp/B09738CV2G\nLa mia attrezzatura:\nShure SM7B: https://amzn.to/5" }).cited.map((c) => `${c.how}:${c.name}`).join("|");
 if (list !== "link:Moondrop Chu II DSP|link:Elgato Stream Deck MK 2|gear:Shure SM7B") fail("description", list);
-console.log(bad ? `${bad} failed` : `All ${cases.length * 2 + 1} link checks passed`); process.exit(bad ? 1 : 0);
+console.log(bad ? `${bad} failed` : `All ${cases.length * 2 + 7} link checks passed`); process.exit(bad ? 1 : 0);

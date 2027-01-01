@@ -5,13 +5,16 @@ const MODELS = ["gemini-flash-latest", "gemini-flash-lite-latest"];   // Google 
 export const AI_KEY_PAGE = "https://aistudio.google.com/apikey";
 export const readAiKey = (text) => (String(text).match(/^\s*(AIza[\w-]{30,60}|AQ\.[\w.-]{20,400})\s*$/) || [])[1] || null;
 
-const SCHEMA = { type: "object", required: ["products"], properties: { products: { type: "array", items: { type: "object", required: ["name", "brand", "role", "evidence", "sure", "time"], properties: {
+const SCHEMA = { type: "object", required: ["products"], properties: { products: { type: "array", items: { type: "object", required: ["name", "brand", "role", "evidence", "sure", "time", "kind", "usual"], properties: {
   name: { type: "string", description: "Full model name with version, without the brand" }, brand: { type: "string", description: "Maker, or empty when unknown" },
   role: { type: "string", enum: ["featured", "mentioned", "gear"] }, evidence: { type: "string", enum: ["said", "shown", "both"] },
-  sure: { type: "boolean", description: "True only when the exact model was said or is readable on screen" }, time: { type: "string", description: "First moment, as M:SS or H:MM:SS" } } } } } };
+  sure: { type: "boolean", description: "True only when the exact model was said or is readable on screen" }, time: { type: "string", description: "First moment, as M:SS or H:MM:SS" },
+  kind: { type: "string", description: "What it is in two to four plain English words, such as optical flow sensor or ESP32 drone" }, usual: { type: "string", description: "Only when sure is false and it is an electronic part: the part or module most often used for this, such as PMW3901. Otherwise empty" } } } } } };
 const PROMPT = (title, about) => `List every physical product that this video says or shows, using the speech, the text on screen and the picture.
 - Give the exact model and version as said or as readable on the product, its box or the screen: "ZSN Pro X", not "ZSN". Correct obvious speech errors in brand and model names.
 - Never guess. If the exact model isn't said or readable, set sure to false and name only what you can tell, such as "65W USB-C charger".
+- A comparison, joke or metaphor isn't a product. In "your drone needs a mouse to hover" the product is the optical flow sensor that works like one, not a mouse. Name the thing that is really used.
+- In electronics and DIY videos list the boards, sensors, modules and kits that are used or explained, also when only their function is described. Read the markings on chips and boards and give the part number, such as "VL53L1X".
 - role: "featured" for what the video presents or recommends, "mentioned" for comparisons and passing mentions, "gear" for what it was filmed with.
 - Leave out apps, services, websites, channels and people. List each product once, in order of appearance.
 - Check each name against the description below: when it lists the same product, use its exact spelling and version. Don't add products that only the description names.
@@ -59,7 +62,7 @@ export function tidy(d) {
   const had = new Set();
   return d.products.slice(0, 60).map((p) => {
     const brand = line(p && p.brand, 40), own = line(p && p.name, 80), name = brand && !own.toLowerCase().startsWith(brand.toLowerCase()) ? `${brand} ${own}`.trim() : own, time = line(p && p.time, 8);
-    return { name, model: !!own && own.toLowerCase() !== brand.toLowerCase(), sure: !!p && p.sure === true, role: p && ["mentioned", "gear"].includes(p.role) ? p.role : "featured", how: p && ["said", "shown"].includes(p.evidence) ? p.evidence : "both", time: seconds(time) === null ? "" : time };
+    return { name, model: !!own && own.toLowerCase() !== brand.toLowerCase(), sure: !!p && p.sure === true, role: p && ["mentioned", "gear"].includes(p.role) ? p.role : "featured", how: p && ["said", "shown"].includes(p.evidence) ? p.evidence : "both", time: seconds(time) === null ? "" : time, kind: line(p && p.kind, 50), usual: p && p.sure !== true ? line(p.usual, 50) : "" };
   }).filter((p) => p.name.length > 2 && p.model && !had.has(p.name.toLowerCase()) && had.add(p.name.toLowerCase())).slice(0, 40);
 }
 const film = (id) => ({ fileData: { fileUri: "https://www.youtube.com/watch?v=" + id } });

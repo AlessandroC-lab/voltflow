@@ -16,7 +16,7 @@ const isModel = (t) => t.length >= 3 && /\d/.test(t) && /[a-z]/.test(t) && !SPEC
 const isNumber = (t) => /^\d+(\.\d+)?$/.test(t);
 
 /* Same words however they are written: II = 2, "Dev Board" = "Devboard", "RG 35XXPro" = "RG35XX Pro". */
-export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero"))
+export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero").replace(/\b(mpu|bme|bmp|pmw|paa|vl|icm|lsm|bno|ina|scd|sgp|sht|dht|tmc|drv|max|hx|mlx|apds|tcs|ads|mcp|sr|hc-sr)[- ](\d{2,5}[a-z]?\w*)\b/gi, "$1$2"))
   .flatMap((t) => { if (ROMAN[t]) return [ROMAN[t]]; const v = t.match(/^(plus|pro|max|ultra|mini)(\d)$/); if (v) return [v[1], v[2]]; const m = t.match(/^([a-z]*\d+[a-z]{0,2})(pro|max|plus|mini|ultra|lite)$/); return m ? [m[1], m[2]] : [t]; })
   .reduce((out, t) => { const p = out[out.length - 1]; if (/^(w|mah|gb|mm|inch|hz)$/.test(t) && p && isNumber(p) && t !== "w" || (t === "w" && p && +p >= 15)) out[out.length - 1] = p + t; else out.push(t); return out; }, []);
 
@@ -112,6 +112,22 @@ export function nearby(items, name, max = 8) {
     const hit = told.filter((w) => !own.has(w) && has.has(w)), real = hit.filter((w) => !isNumber(w) && !VERSION.has(w) && !SPEC.test(w) && !CHIP.test(w));
     return { item, n: made && hit.length ? hit.length * 3 + real.length * 2 : real.length > 1 ? real.length * 3 : 0, extra: has.size }; })
     .filter((x) => x.n).sort((a, b) => b.n - a.n || a.extra - b.extra).slice(0, max).map((x) => x.item);
+}
+/* Sensors and modules are known by the chip on them, whoever makes the board: "InvenSense MPU-6050" is found as any MPU6050 module. */
+const MAKER_SHELF = new Set(["esp32", "lora_rf", "arduino_pico", "displays_hid", "tools_robotics"]), CONTROLLER = /^(esp|rp20|rp23|stm32|atmega|samd|nrf5|cm\d)/;
+export const partOf = (name) => words(name).find((w) => w.length >= 6 && /^[a-z]{2,6}\d{2,}[a-z0-9]*$/.test(w) && !CONTROLLER.test(w) && !SPEC.test(w)) || "";
+export function withPart(items, name) {
+  const part = partOf(name); if (!part) return null;
+  const rows = items.filter((i) => MAKER_SHELF.has(i.category)).map((item) => ({ item, t: words(item.name) })).filter((r) => r.t.some((w) => w === part || (w.startsWith(part) && w.length <= part.length + 2)));
+  return rows.length ? rows.sort((a, b) => b.t.includes(part) - a.t.includes(part) || a.t.length - b.t.length || a.item.priceEur - b.item.priceEur)[0].item : null;
+}
+/* Catalog products of a described kind, like "ESP32 drone": every word must be in the name. */
+const SAYS = { quadcopter: "drone", fly: "drone", stampfly: "drone", gyroscope: "gyro", accel: "accelerometer", accelerometro: "accelerometer", sensore: "sensor", lidar: "distance", ranging: "distance", rangefinder: "distance" }, EMPTY = set("a an the for with and of to in on module board breakout kit small tiny mini custom diy module's based some generic unknown");
+const plain = (w) => { const x = SAYS[w] || w; return SAYS[x.replace(/s$/, "")] || (x.length > 4 ? x.replace(/s$/, "") : x); };
+export function ofKind(items, kind, max = 3) {
+  const q = [...new Set(words(kind).map(plain).filter((w) => !EMPTY.has(w)))]; if (!q.length || (q.length === 1 && (q[0].length < 5 || DESCR.has(q[0])))) return [];
+  return items.map((item) => ({ item, t: words(item.name) })).map((r) => ({ ...r, has: new Set(r.t.flatMap((w) => { const c = w.match(/^(esp32|stm32|nrf52)\w+/); return c ? [plain(w), c[1]] : [plain(w)]; })) }))
+    .filter((r) => q.every((w) => r.has.has(w)) && !r.t.some((w) => /^(accessory|accessories|spare|propellers?|for|per)$/.test(w) && !q.includes(w))).sort((a, b) => a.t.length - b.t.length || a.item.priceEur - b.item.priceEur).slice(0, max).map((r) => r.item);
 }
 /* Does the text give most of what the product is called, and not just its family and chip? */
 export const mostly = (item, why) => { const own = new Set(words(item.brand)), t = new Set(words(why)), h = words(headOf(item.name)[0] || item.name).filter((w) => !own.has(w)); return h.filter((w) => t.has(w)).length >= h.length * 0.6; };

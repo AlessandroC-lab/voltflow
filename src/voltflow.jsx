@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited, twinOf } from "./cite.js";
-import { nearby } from "./match.js";
+import { nearby, ofKind } from "./match.js";
 import { watch, recheck, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { findShops, fetchFound } from "./shops.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, shopsFor } from "./hunt.js";
@@ -795,7 +795,7 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
       let list = first, unchecked = false;
       if (rows.length) {
         t = Date.now(); go(plan, "check");
-        try { const got = await recheck(key, id, rows, me.signal); took("check", t); list = [...first]; rows.forEach((r, k) => { const g = got[k]; if (!g) return; const p = first[r.n]; if (g.sure) list[r.n] = { ...p, name: g.name, sure: true, checked: true, item: g.item || twinOf(index, g.name) }; else list[r.n] = { ...p, sure: false }; }); }
+        try { const got = await recheck(key, id, rows, me.signal); took("check", t); list = [...first]; rows.forEach((r, k) => { const g = got[k]; if (!g) return; const p = first[r.n]; if (g.sure) list[r.n] = { ...p, name: g.name, usual: "", sure: true, checked: true, item: g.item || twinOf(index, g.name) }; else list[r.n] = { ...p, sure: false }; }); }
         catch { unchecked = true; }   // the first look still stands
       }
       if (!live()) return;
@@ -849,10 +849,13 @@ function LinkSheet({ items, first, onSeek, aiKey, onAiKey, prefs, onClose, onOpe
   const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}{compare(c.name)}{c.how !== "gear" && <Btn icon={Search} onClick={() => onSeek(c.name)}>Find a shop for it</Btn>}</div></li>;
   const HOW = { said: "Said", shown: "Shown", both: "Said and shown" };
   const seen = (p) => { const at = seconds(p.time), where = at === null ? HOW[p.how] : `${HOW[p.how]} at ${p.time}`,  link = state && state.cited.find((c) => c.url && same(p, c));
-    return p.item ? inCatalog(p.item, `${where} as “${clip(p.name, 44)}”`) : <li key={p.name}><div className="vf-cited"><b>{p.name}</b><small>{where}</small>
-      {link ? <OutLink href={link.url}>Open link<small>{hostOf(link.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(p.name)}>Search the web</OutLink>}
+    const often = !p.item && p.usual ? twinOf(index, p.usual) : null, alike = p.item || often ? [] : ofKind(items, p.kind || p.name), want = p.sure ? p.name : p.usual || "";
+    return p.item ? inCatalog(p.item, `${where} as “${clip(p.name, 44)}”`) : <li key={p.name}><div className="vf-cited"><b>{p.name}</b><small>{where}{p.usual ? `. The part often used for this is ${p.usual}` : ""}</small>
+      {often && <ul className="vf-wish">{inCatalog(often, `Often used for this, not confirmed by the video`)}</ul>}
+      {alike.length > 0 && <><small>Of the same kind in your catalog</small><ul className="vf-wish">{alike.map((i) => inCatalog(i, `Another ${p.kind || "product"}, not the one in the video`))}</ul></>}
+      {link ? <OutLink href={link.url}>Open link<small>{hostOf(link.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(want || p.name)}>Search the web</OutLink>}
       {p.sure && compare(p.name)}
-      {p.sure && p.role !== "gear" && <Btn icon={Search} onClick={() => onSeek(p.name)}>Find a shop for it</Btn>}
+      {want && !often && p.role !== "gear" && <Btn icon={Search} onClick={() => onSeek(want)}>{p.sure ? "Find a shop for it" : `Find a shop for ${want}`}</Btn>}
       {at !== null && <OutLink href={`https://www.youtube.com/watch?v=${eye.id}&t=${at}s`}>Watch that moment</OutLink>}</div></li>; };
   const group = (title, rows) => rows.length > 0 && <><h4>{title}</h4><ul className="vf-wish">{rows.map(seen)}</ul></>;
   return <Sheet title="Find from a link" onClose={onClose}>
