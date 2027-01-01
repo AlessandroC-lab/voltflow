@@ -1,5 +1,5 @@
 // Offline support. The app shell is cached per build; the catalog is always fetched fresh when online.
-const SHELL = "voltflow-shell-c0658237a4", DATA = "voltflow-data", PHOTOS = "voltflow-photos", MAX_PHOTOS = 150;
+const SHELL = "voltflow-shell-12eb7d1e95", DATA = "voltflow-data", PHOTOS = "voltflow-photos", MAX_PHOTOS = 150;
 const FILES = ["./", "./app.js", "./title.woff2", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", (e) => e.waitUntil((async () => {
   await (await caches.open(SHELL)).addAll(FILES.map((f) => new Request(f, { cache: "reload" })));

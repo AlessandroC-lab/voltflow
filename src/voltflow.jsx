@@ -7,10 +7,10 @@ import {
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited, twinOf } from "./cite.js";
 import { nearby, ofKind } from "./match.js";
-import { watch, recheck, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
+import { watch, recheck, describe, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { findShops, fetchFound } from "./shops.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, newest as newestRun, shopsFor } from "./hunt.js";
-import { makeIdea, validIdeas, sameIdea, siteOf, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
+import { makeIdea, validIdeas, sameIdea, siteOf, pageTitle, firstWords, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -27,7 +27,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace", spent: "gadgettok:spent", ideas: "gadgettok:ideas", nudge: "gadgettok:nudge" };   // github and gemini: keys, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace", spent: "gadgettok:spent", ideas: "gadgettok:ideas", nudge: "gadgettok:nudge", autolook: "gadgettok:autolook" };   // github and gemini: keys, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
 const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
@@ -914,10 +914,12 @@ const GIFT_BUDGETS = [25, 50, 100, 150, 200], LIST_IDEAS = ["Desk setup", "Next 
 const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low) + (l.kind === "tariff" ? " + duty" : ""); };
 const Thumb = ({ item, prefs, onOpen }) => <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} photo={item.photo} exportMode={prefs.externalImgMode} /></button>;
 
+const AUTO_LOOKS = 10;   // a link may also come from a website that opens the app, so this limits what that can use up
 /* Projects seen online, kept so they aren't forgotten. */
-function IdeasSheet({ list, fresh, ready, onAdd, onChange, onDelete, onFind, onClose }) {
-  const [text, setText] = useState(""), [view, setView] = useState("open"), [find, setFind] = useState(""), [naming, setNaming] = useState(null), [bad, setBad] = useState("");
-  const w = find.trim().toLowerCase(), has = (i) => !w || `${i.title} ${i.note} ${i.by} ${siteOf(i)}`.toLowerCase().includes(w);
+function IdeasSheet({ list, fresh, ready, looking, aiKey, onAiKey, onLook, onAdd, onChange, onDelete, onFind, onClose }) {
+  const [text, setText] = useState(""), [view, setView] = useState("open"), [find, setFind] = useState(""), [naming, setNaming] = useState(null), [bad, setBad] = useState(""), [keying, setKeying] = useState(false);
+  const isVideo = (i) => !!(i.url && youtubeId(firstUrl(i.url)));
+  const w = find.trim().toLowerCase(), has = (i) => !w || `${i.title} ${i.orig} ${i.about} ${i.parts.join(" ")} ${i.note} ${i.by} ${siteOf(i)}`.toLowerCase().includes(w);
   const inView = (i, v) => (v === "open" ? i.status !== "done" : i.status === v), rows = list.filter((i) => i.id === fresh || (inView(i, view) && has(i))).sort((a, b) => (b.id === fresh) - (a.id === fresh) || b.at - a.at);
   const add = (t) => { const r = onAdd(t); if (r) { setText(""); setBad(""); setFind(""); setView("open"); } else setBad("Paste a link or write what the idea is."); };
   const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) add(t); } catch { const el = document.getElementById("vf-idea"); if (el) el.focus(); } };
@@ -926,18 +928,23 @@ function IdeasSheet({ list, fresh, ready, onAdd, onChange, onDelete, onFind, onC
     <form className="vf-find" onSubmit={(e) => { e.preventDefault(); add(text); }}><input id="vf-idea" aria-label="Link or idea" placeholder="Paste a link or write an idea" maxLength={5000} value={text} onChange={(e) => { setText(e.target.value); setBad(""); }} /><Btn type="submit" className="main" disabled={!ready || !text.trim()}>Save</Btn></form>
     {!text && <div className="vf-row"><Btn onClick={paste} disabled={!ready}>Paste a copied link</Btn></div>}
     {bad && <p className="vf-warn" role="alert">{bad}</p>}
+    {!aiKey && list.some(isVideo) && (keying ? <AiSetup onSave={async (k) => { setKeying(false); await onAiKey(k); }} onCancel={() => setKeying(false)} /> : <Btn icon={Eye} onClick={() => setKeying(true)}>Clearer titles with Gemini</Btn>)}
     {list.length > 0 && <div className="vf-pick words" role="group" aria-label="Show">{[["open", "Not done"], ...STATUS].map(([v, l]) => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l} <small>{list.filter((i) => inView(i, v)).length}</small></button>)}</div>}
     {list.length > 5 && <label className="vf-find" htmlFor="vf-idea-find"><Icon as={Search} /><input id="vf-idea-find" type="search" autoComplete="off" aria-label="Search my ideas" placeholder="Search my ideas" value={find} onChange={(e) => setFind(e.target.value)} /></label>}
     {ready && !list.length && <p className="vf-empty">No ideas yet. The next cool project you see online can go here instead of being forgotten.</p>}
     {list.length > 0 && !rows.length && <p className="vf-empty">{w ? "No idea matches that." : "Nothing here."}</p>}
     <ul className="vf-ideas">{rows.map((i) => <li key={i.id} className={i.id === fresh ? "fresh" : ""}>
-      {naming === i.id ? <form className="vf-find" onSubmit={(e) => { e.preventDefault(); const t = e.target.elements[0].value.trim(); if (t) onChange(i.id, { title: t.slice(0, 160), raw: false }); setNaming(null); }}><input aria-label="Name of this idea" maxLength={160} defaultValue={i.title} autoFocus /><Btn type="submit" className="main">Save</Btn></form>
+      {naming === i.id ? <form className="vf-find" onSubmit={(e) => { e.preventDefault(); const t = e.target.elements[0].value.trim(); if (t) onChange(i.id, { title: t.slice(0, 160), raw: false, mine: true }); setNaming(null); }}><input aria-label="Name of this idea" maxLength={160} defaultValue={i.title} autoFocus /><Btn type="submit" className="main">Save</Btn></form>
         : <div className="vf-idea-top"><b>{i.url ? <OutLink href={i.url}>{i.title}</OutLink> : i.title}</b><button type="button" className="vf-icon" aria-label={`Rename ${i.title}`} onClick={() => setNaming(i.id)}><Icon as={Pencil} size={16} /></button></div>}
       <small>{[i.by, siteOf(i), `saved ${ago(new Date(i.at).toISOString())}`].filter(Boolean).join(", ")}</small>
+      {looking.id === i.id && <p className="vf-look" role="status"><Icon as={looking.watchIt ? Eye : Link2} size={16} />{looking.watchIt ? "Gemini is watching it. This can take a minute or two." : "Reading the link…"}</p>}
+      {i.about && <p className="vf-about">{i.about}</p>}
+      {i.parts.length > 0 && <p className="vf-about"><b>Uses:</b> {i.parts.join(", ")}</p>}
+      {i.orig && i.orig !== i.title && <small>Original title: {i.orig}</small>}
       <textarea rows={i.note ? 2 : 1} maxLength={2000} aria-label={`Note for ${i.title}`} placeholder="Add a note: parts, why you liked it…" value={i.note} onChange={(e) => onChange(i.id, { note: e.target.value })} />
       <div className="vf-pick words" role="group" aria-label={`Status of ${i.title}`}>{STATUS.map(([v, l]) => <button type="button" key={v} aria-pressed={i.status === v} onClick={() => onChange(i.id, { status: v })}>{l}</button>)}</div>
-      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
-    <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished.</p>
+      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}{isVideo(i) && aiKey && i.look !== 3 && looking.id !== i.id && <Btn icon={Eye} disabled={!!looking.id} onClick={() => onLook(i.id)}>Watch for details</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
+    <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished. Links you save are read by YouTube and Jina Reader, which see the link{aiKey ? `. Gemini turns that text into a title and summary, up to ${AUTO_LOOKS} a day, and can be wrong` : ""}.</p>
   </Sheet>;
 }
 function ExploreSheet({ compared, saved, lists, ideas, go, onClose }) {
@@ -1677,7 +1684,27 @@ export default function VoltFlow() {
     return () => { dead = true; if (ch) ch.close(); ideaTabs.current = null; };
   }, [putIdeas]);
   const changeIdea = useCallback((id, o) => putIdeas(ideasNow.current.map((i) => (i.id === id ? { ...i, ...o } : i))), [putIdeas]);
-  const nameIdea = useCallback(async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } }, [changeIdea]);
+  /* The title comes from YouTube at once. Then the link is read for what it is about, and Gemini, if there is a key, puts that in a clear title and summary. Watching the video takes long, so that happens only on a tap. */
+  const nameIdea = useCallback(async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw || i.mine) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && !now.mine && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } }, [changeIdea]);
+  const [looking, setLooking] = useState({}), lookNow = useRef(""), keyNow = useRef(null); keyNow.current = aiKey;
+  const autoOk = async () => { const day = new Date().toDateString(), was = (await loadKey(KEYS.autolook)).value || {}, n = was.day === day ? was.n || 0 : 0; if (n >= AUTO_LOOKS) return false; await saveKey(KEYS.autolook, { day, n: n + 1 }); return true; };
+  const lookAt = useCallback(async (id, watchIt) => {
+    const find = () => ideasNow.current.find((x) => x.id === id), i = find(); if (!i || !i.url || lookNow.current) return false;
+    const u = firstUrl(i.url), video = youtubeId(u), key = keyNow.current; if (watchIt && !(key && video)) return false;
+    lookNow.current = id; setLooking({ id, watchIt });
+    const use = (d, look) => { const now = find(); if (now) changeIdea(id, { about: d.about || now.about, parts: d.parts || now.parts, look, ...(d.title && !now.mine ? { title: d.title, orig: now.raw ? "" : now.orig || now.title, raw: false } : {}) }); };
+    try {
+      await nameIdea(i); if (!find()) return true;
+      if (watchIt) { use(await describe(key, { id: video, title: find().orig || (find().raw ? "" : find().title), short: /\/shorts\//.test(i.url) }), 3); return true; }
+      const p = await readPage(video ? "https://www.youtube.com/watch?v=" + video : i.url, !!video), named = video ? "" : pageTitle(p.title), now = find(); if (!now) return true;
+      if (named && now.raw && !now.mine) changeIdea(id, { title: named, raw: false });
+      const about = video || pageTitle(p.title) ? firstWords(p.text) : ""; use({ about }, 1);
+      if (key && about && (await autoOk())) { try { use(await describe(key, { title: find() && !find().raw ? find().title : "", text: p.text }), 1); } catch (e) { if (e.key) toast(e.message); } }   // what was read stays
+      return true;
+    } catch (e) { if (watchIt) toast(e.message); else if (find() && navigator.onLine !== false) changeIdea(id, { look: 2 }); return !watchIt && navigator.onLine !== false; }
+    finally { lookNow.current = ""; setLooking({}); }
+  }, [changeIdea, nameIdea, toast]);
+  const lookAll = useCallback(async () => { for (let n = 0; n < AUTO_LOOKS; n++) { const i = ideasNow.current.find((x) => x.look === 0 && !x.about && x.status !== "done" && x.url); if (!i || !(await lookAt(i.id))) return; } }, [lookAt]);
   /* Returns the idea's id, and whether it was there already. */
   const addIdea = useCallback((text) => {
     const i = makeIdea(text); if (!i) return null;
@@ -1689,7 +1716,7 @@ export default function VoltFlow() {
   const addShown = (text) => { const id = addIdea(text); if (id) setSheet((s) => (s && s.type === "ideas" ? { ...s, fresh: id } : s)); return id; };
   useEffect(() => { if (shared && ideasReady) { const id = addIdea(shared); setShared(""); setSheet({ type: "ideas", fresh: id }); } }, [shared, ideasReady, addIdea]);
   const ideasOpen = !!sheet && sheet.type === "ideas";
-  useEffect(() => { if (ideasOpen) ideasNow.current.filter((i) => i.raw).slice(0, 5).forEach(nameIdea); }, [ideasOpen, nameIdea]);
+  useEffect(() => { if (!ideasOpen || !ideasReady) return; ideasNow.current.filter((i) => i.raw).slice(0, 5).forEach(nameIdea); lookAll(); }, [ideasOpen, ideasReady, ideas.length, nameIdea, lookAll]);
   /* Saving is easy to do and easy to forget, so an old idea comes back at most once a day. */
   const nudged = useRef(false);
   useEffect(() => {
@@ -1785,7 +1812,7 @@ export default function VoltFlow() {
     {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet ideas={ideas.filter((i) => i.status !== "done").length} compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
-    {sheet.type === "ideas" && <IdeasSheet list={ideas} fresh={sheet.fresh} ready={ideasReady} onAdd={addShown} onChange={changeIdea} onDelete={dropIdea} onFind={(u) => push({ type: "link", first: u })} onClose={close} />}
+    {sheet.type === "ideas" && <IdeasSheet looking={looking} aiKey={aiKey} onAiKey={saveAiKey} onLook={(id) => lookAt(id, true)} list={ideas} fresh={sheet.fresh} ready={ideasReady} onAdd={addShown} onChange={changeIdea} onDelete={dropIdea} onFind={(u) => push({ type: "link", first: u })} onClose={close} />}
     {sheet.type === "help" && <HelpSheet onClose={close} />}
     {sheet.type === "seen" && <SeenSheet recent={recentOnes()} hidden={hiddenOnes()} prefs={prefs} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} onRestore={unhide} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
@@ -1889,7 +1916,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
-.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-ideas{list-style:none;margin:0;padding:0;display:grid;gap:12px}.vf-ideas>li{display:grid;gap:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#12171d;overflow-wrap:anywhere}.vf-ideas>li.fresh{border-color:var(--grn)}.vf-ideas small{color:var(--mut)}.vf-idea-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.vf-idea-top b{font-size:17px;line-height:1.3;padding-top:8px}.vf-idea-top a{color:var(--grn)}.vf-ideas textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font:inherit;font-size:16px;resize:vertical}.vf-prog{display:grid;gap:8px}.vf-prog>div:first-child{display:flex;justify-content:space-between;gap:12px}.vf-prog span{font-variant-numeric:tabular-nums}.vf-prog small{color:var(--mut)}.vf-bar{height:8px;border-radius:8px;background:#26303a;overflow:hidden}.vf-bar i{display:block;height:100%;border-radius:8px;background:var(--grn);transition:width .5s linear}@media (prefers-reduced-motion:reduce){.vf-bar i{transition:none}}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-ideas{list-style:none;margin:0;padding:0;display:grid;gap:12px}.vf-ideas>li{display:grid;gap:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#12171d;overflow-wrap:anywhere}.vf-ideas>li.fresh{border-color:var(--grn)}.vf-ideas small{color:var(--mut)}.vf-about{margin:0;line-height:1.45}.vf-look{display:flex;gap:8px;align-items:center;margin:0;color:var(--grn)}.vf-idea-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.vf-idea-top b{font-size:17px;line-height:1.3;padding-top:8px}.vf-idea-top a{color:var(--grn)}.vf-ideas textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font:inherit;font-size:16px;resize:vertical}.vf-prog{display:grid;gap:8px}.vf-prog>div:first-child{display:flex;justify-content:space-between;gap:12px}.vf-prog span{font-variant-numeric:tabular-nums}.vf-prog small{color:var(--mut)}.vf-bar{height:8px;border-radius:8px;background:#26303a;overflow:hidden}.vf-bar i{display:block;height:100%;border-radius:8px;background:var(--grn);transition:width .5s linear}@media (prefers-reduced-motion:reduce){.vf-bar i{transition:none}}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
 .vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}

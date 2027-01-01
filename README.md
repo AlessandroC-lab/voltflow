@@ -20,6 +20,8 @@ With your own Google Gemini key (**From link → Find products said or shown in 
 
 Share a link to Voltflow from any app on Android and it is saved in **My ideas** at once, also offline (`src/ideas.js`). On an iPhone, where web apps can't receive shares, copy the link and tap **Paste a copied link**. Each idea has a name, a note and a status; **Find its products** opens it in From link. At most once a day the app brings back an unfinished idea that is at least three days old. Ideas are stored only on the phone and are part of the backup.
 
+The title comes from YouTube or the page itself, and the first useful sentences say what it is about. With a Gemini key that text becomes a clearer title, a summary and the parts used, for at most ten ideas a day. **Watch for details** lets Gemini watch a YouTube video, only when tapped.
+
 ## A product that isn't in the catalog
 
 **Find a shop for it** (under a search or in **From link**) needs the GitHub key. The job searches the trusted shops themselves, including products the catalog leaves out. With a Gemini key it also tries the maker's own store, and the wider web if Google's search is part of your Gemini plan: Gemini searches the web for shops (`src/shops.js`); only makers' own stores and shops it finds rated 3.5 of 5 or better by at least 25 buyers go on. The GitHub job then opens each one (`scripts/add-shops.mjs`) and adds it only if public records show it is at least two years old and it sells that exact model, in stock, with a readable price. Added shops are kept in `public/found.json`, read at every later search and removed in Settings. This repository is public, so added shops and products can be seen by others; searches that add nothing are not written down. Shops that block automated reading can't be added; the app links to them instead.
@@ -66,7 +68,7 @@ The page's security policy allows only its own files, product photos from `cdn.s
 - `api.github.com`, only with your own key, for **Search now** and the search on opening.
 - `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link, and when you save one in My ideas.
 - `generativelanguage.googleapis.com` (Google Gemini), only with your own key, for YouTube links. It receives the link, title and description, and the names of similar catalog products for the second look. The key stays on the phone and is never exported.
-- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** for a link. It receives the link. Saving an idea doesn't use it.
+- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** for a link. It receives the link. Links saved in My ideas are read this way too.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
 
