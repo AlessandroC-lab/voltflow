@@ -2,7 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import {
   Heart, ExternalLink, Sliders, Cpu, Radio, Headphones, Wrench, Monitor, Zap, Trash2, Download, Upload, X,
   ChevronUp, ChevronDown, RefreshCw, AlertCircle, Check, Info, Globe, Eye, Filter, Settings, Share2, Search, Shuffle, Sparkles,
-  Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff, History, Undo2,
+  Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff, History, Undo2, Lightbulb,
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited, twinOf } from "./cite.js";
@@ -10,6 +10,7 @@ import { nearby, ofKind } from "./match.js";
 import { watch, recheck, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { findShops, fetchFound } from "./shops.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, newest as newestRun, shopsFor } from "./hunt.js";
+import { makeIdea, validIdeas, sameIdea, siteOf, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -26,7 +27,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace", spent: "gadgettok:spent" };   // github and gemini: keys, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace", spent: "gadgettok:spent", ideas: "gadgettok:ideas", nudge: "gadgettok:nudge" };   // github and gemini: keys, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
 const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
@@ -913,8 +914,35 @@ const GIFT_BUDGETS = [25, 50, 100, 150, 200], LIST_IDEAS = ["Desk setup", "Next 
 const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low) + (l.kind === "tariff" ? " + duty" : ""); };
 const Thumb = ({ item, prefs, onOpen }) => <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} photo={item.photo} exportMode={prefs.externalImgMode} /></button>;
 
-function ExploreSheet({ compared, saved, lists, go, onClose }) {
+/* Projects seen online, kept so they aren't forgotten. */
+function IdeasSheet({ list, fresh, ready, onAdd, onChange, onDelete, onFind, onClose }) {
+  const [text, setText] = useState(""), [view, setView] = useState("open"), [find, setFind] = useState(""), [naming, setNaming] = useState(null), [bad, setBad] = useState("");
+  const w = find.trim().toLowerCase(), has = (i) => !w || `${i.title} ${i.note} ${i.by} ${siteOf(i)}`.toLowerCase().includes(w);
+  const inView = (i, v) => (v === "open" ? i.status !== "done" : i.status === v), rows = list.filter((i) => i.id === fresh || (inView(i, view) && has(i))).sort((a, b) => (b.id === fresh) - (a.id === fresh) || b.at - a.at);
+  const add = (t) => { const r = onAdd(t); if (r) { setText(""); setBad(""); setFind(""); setView("open"); } else setBad("Paste a link or write what the idea is."); };
+  const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) add(t); } catch { const el = document.getElementById("vf-idea"); if (el) el.focus(); } };
+  return <Sheet title="My ideas" onClose={onClose}>
+    <p>Projects you find online, kept for later. In any app tap Share, then Voltflow, and the link is saved here by itself.</p>
+    <form className="vf-find" onSubmit={(e) => { e.preventDefault(); add(text); }}><input id="vf-idea" aria-label="Link or idea" placeholder="Paste a link or write an idea" maxLength={5000} value={text} onChange={(e) => { setText(e.target.value); setBad(""); }} /><Btn type="submit" className="main" disabled={!ready || !text.trim()}>Save</Btn></form>
+    {!text && <div className="vf-row"><Btn onClick={paste} disabled={!ready}>Paste a copied link</Btn></div>}
+    {bad && <p className="vf-warn" role="alert">{bad}</p>}
+    {list.length > 0 && <div className="vf-pick words" role="group" aria-label="Show">{[["open", "Not done"], ...STATUS].map(([v, l]) => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}>{l} <small>{list.filter((i) => inView(i, v)).length}</small></button>)}</div>}
+    {list.length > 5 && <label className="vf-find" htmlFor="vf-idea-find"><Icon as={Search} /><input id="vf-idea-find" type="search" autoComplete="off" aria-label="Search my ideas" placeholder="Search my ideas" value={find} onChange={(e) => setFind(e.target.value)} /></label>}
+    {ready && !list.length && <p className="vf-empty">No ideas yet. The next cool project you see online can go here instead of being forgotten.</p>}
+    {list.length > 0 && !rows.length && <p className="vf-empty">{w ? "No idea matches that." : "Nothing here."}</p>}
+    <ul className="vf-ideas">{rows.map((i) => <li key={i.id} className={i.id === fresh ? "fresh" : ""}>
+      {naming === i.id ? <form className="vf-find" onSubmit={(e) => { e.preventDefault(); const t = e.target.elements[0].value.trim(); if (t) onChange(i.id, { title: t.slice(0, 160), raw: false }); setNaming(null); }}><input aria-label="Name of this idea" maxLength={160} defaultValue={i.title} autoFocus /><Btn type="submit" className="main">Save</Btn></form>
+        : <div className="vf-idea-top"><b>{i.url ? <OutLink href={i.url}>{i.title}</OutLink> : i.title}</b><button type="button" className="vf-icon" aria-label={`Rename ${i.title}`} onClick={() => setNaming(i.id)}><Icon as={Pencil} size={16} /></button></div>}
+      <small>{[i.by, siteOf(i), `saved ${ago(new Date(i.at).toISOString())}`].filter(Boolean).join(", ")}</small>
+      <textarea rows={i.note ? 2 : 1} maxLength={2000} aria-label={`Note for ${i.title}`} placeholder="Add a note: parts, why you liked it…" value={i.note} onChange={(e) => onChange(i.id, { note: e.target.value })} />
+      <div className="vf-pick words" role="group" aria-label={`Status of ${i.title}`}>{STATUS.map(([v, l]) => <button type="button" key={v} aria-pressed={i.status === v} onClick={() => onChange(i.id, { status: v })}>{l}</button>)}</div>
+      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
+    <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished.</p>
+  </Sheet>;
+}
+function ExploreSheet({ compared, saved, lists, ideas, go, onClose }) {
   const tiles = [
+    [Lightbulb, 52, "My ideas", ideas ? `${ideas} to build or try` : "Keep projects you find online", { type: "ideas" }],
     [Gift, 325, "Gift finder", "Pick a person and a budget, get ten ideas", { type: "gift" }],
     [Scale, 198, "Compare", compared ? `${compared} picked so far` : "Two or three gadgets side by side", { type: "compare" }],
     [Folder, 44, "My lists", lists ? `${lists} ${lists === 1 ? "list" : "lists"}` : "Sort what you saved", { type: "wishlist", view: "items" }],
@@ -1106,11 +1134,11 @@ function SettingsSheet({ onForget, prefs, setPref, hasKey, onSetup, storage, cat
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
     <FoundShops hasKey={hasKey} onForget={onForget} />
     <h4>Backup</h4>
-    <p className="vf-fine">One file with your wishlist, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub or Gemini key.</p>
+    <p className="vf-fine">One file with your wishlist, ideas, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub or Gemini key.</p>
     <div className="vf-row"><Btn icon={Download} onClick={onBackup}>Save a backup</Btn><label className="vf-btn"><Icon as={Upload} size={17} />Restore a backup<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readText(f, onRestore, toast); }} /></label></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking. Google Gemini, an AI service, is used only if you add your own key in Find from a link; it gets the YouTube link, title and description, or the product you want a shop for. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
-    {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, lists, notes, settings and saved keys from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, ideas, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking. Google Gemini, an AI service, is used only if you add your own key in Find from a link; it gets the YouTube link, title and description, or the product you want a shop for. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
+    {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, ideas, lists, notes, settings and saved keys from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
     <Btn icon={Info} onClick={onHelp}>How Voltflow works</Btn>
     {build && <p className="vf-fine">Version {build}</p>}
   </Sheet>;
@@ -1136,7 +1164,8 @@ const HELP = [
   [Sliders, "Budget", "The green button at the top sets the most you want to pay, with Italian import costs counted in."],
   [Filter, "Categories and filters", "Pick what you want to see: one category, no import fees, on sale or new in shop."],
   [Globe, "Landed price", "For shops outside the EU, the yellow price is an estimate of what you pay in total. Shipping is extra, and the shop's page has the final price."],
-  [Link2, "From link", "Paste a video or page link, or share it to Voltflow, to find the gadgets it mentions."],
+  [Lightbulb, "My ideas", "Share a link to Voltflow from any app and it is kept here, with your notes. Old ideas come back now and then."],
+  [Link2, "From link", "Paste a video or page link to find the gadgets it mentions. Shared links have the same button in My ideas."],
   [Scale, "Compare", "Pick two or three gadgets to see them side by side."],
   [RefreshCw, "New gadgets", "Set up the search in Settings once, and the shops are searched when you open the app."],
   [Download, "Keep a copy", "Everything is stored only on this phone. Save a backup from Settings now and then."],
@@ -1299,7 +1328,7 @@ export default function VoltFlow() {
       if (e.storageArea !== localStorage || !e.key) return;
       if (e.key === KEYS.wishlist && e.newValue === null) { pending.current = {}; writable.current = {}; window.location.reload(); return; }   // all data was deleted there
       let v = null; try { v = JSON.parse(localStorage.getItem(e.key)); } catch { return; }   // what is stored now, which may be newer than the message
-      if (e.key === KEYS.gemini) setAiKey(readAiKey(v || "")); else if (e.key === KEYS.github) setGhKey(readKey(v || "")); else adopt(e.key, v);
+      if (e.key === KEYS.ideas || e.key === KEYS.nudge) return; else if (e.key === KEYS.gemini) setAiKey(readAiKey(v || "")); else if (e.key === KEYS.github) setGhKey(readKey(v || "")); else adopt(e.key, v);
     };
     window.addEventListener("storage", onOther); return () => window.removeEventListener("storage", onOther);
   }, [adopt]);
@@ -1391,7 +1420,7 @@ export default function VoltFlow() {
   const hiddenOnes = () => [...seen.dismissed].reverse().map((id) => byId.get(id)).filter(Boolean).slice(0, 200);
   /* Everything but the GitHub key. */
   const backup = async () => {
-    const text = JSON.stringify({ app: "voltflow", version: 2, backup: true, exportedAt: new Date().toISOString(), items: wishlist, prefs, extra, seen: withNoted(seen) });
+    const text = JSON.stringify({ app: "voltflow", version: 2, backup: true, exportedAt: new Date().toISOString(), items: wishlist, prefs, extra, seen: withNoted(seen), ideas: ideasNow.current });
     try { await saveFile(`voltflow-backup-${new Date().toISOString().slice(0, 10)}.json`, text, "application/json"); toast("Backup saved to your downloads."); } catch { toast("The backup couldn't be saved here."); }
   };
   const wipe = async () => {
@@ -1413,7 +1442,8 @@ export default function VoltFlow() {
     const good = arr.map(validateSaved).filter(Boolean), have = new Set(latest.current.wishlist.map((w) => w.id));
     const fresh = good.filter((g) => !have.has(g.id) && have.add(g.id));
     setWishlist((w) => [...w, ...fresh]);
-    if (raw.backup) { toast(`Backup restored. ${fresh.length} ${fresh.length === 1 ? "gadget" : "gadgets"} added to your wishlist.`); return; }
+    const old = ideasNow.current, back = raw.backup ? validIdeas(raw.ideas).filter((i) => !old.some((x) => x.id === i.id) && !sameIdea(old, i)).slice(0, MAX_IDEAS - old.length) : []; if (back.length) putIdeas([...old, ...back]);
+    if (raw.backup) { toast(`Backup restored. ${fresh.length} ${fresh.length === 1 ? "gadget" : "gadgets"} added to your wishlist${back.length ? ` and ${back.length} to your ideas` : ""}.`); return; }
     toast(`${fresh.length} added, ${good.length - fresh.length} already saved, ${arr.length - good.length} not valid`);
   };
 
@@ -1624,7 +1654,7 @@ export default function VoltFlow() {
   }, []);
   /* Long-pressing the app's icon offers these (see shortcuts in the manifest). Read before the address is cleaned below. */
   const [wanted, setWanted] = useState(() => new URLSearchParams(window.location.search).get("open"));
-  useEffect(() => { if (!wanted || !catalog || !hydrated) return; const t = { wishlist: "wishlist", search: "filter", link: "link" }[wanted]; if (t) setSheet({ type: t, first: "" }); setWanted(null); }, [wanted, catalog, hydrated]);
+  useEffect(() => { if (!wanted || !catalog || !hydrated) return; const t = { wishlist: "wishlist", search: "filter", link: "link", ideas: "ideas" }[wanted]; if (t) setSheet({ type: t, first: "" }); setWanted(null); }, [wanted, catalog, hydrated]);
   /* Installing, and Android's Back button closing a sheet instead of the app. */
   useEffect(() => {
     const on = (e) => { e.preventDefault(); setInstall(() => async () => { e.prompt(); await e.userChoice; setInstall(null); }); };
@@ -1634,7 +1664,39 @@ export default function VoltFlow() {
   }, []);
   /* Android: "Share" in YouTube or a browser can send the link here (see share_target in the manifest). */
   const [shared, setShared] = useState(() => { const q = new URLSearchParams(window.location.search), t = ["title", "text", "url"].map((k) => q.get(k) || "").filter((x, i, a) => x && a.indexOf(x) === i).join("\n").slice(0, 5000); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); return t; });
-  useEffect(() => { if (shared && catalog && hydrated) { setSheet({ type: "link", first: shared, held: true }); setShared(""); } }, [shared, catalog, hydrated]);
+  /* My ideas. Saved at once, and each change is also told to other open tabs. */
+  const [ideas, setIdeas] = useState([]), [ideasReady, setIdeasReady] = useState(false), ideasNow = useRef([]), ideaTabs = useRef(null);
+  const putIdeas = useCallback((next, tell = true) => {
+    const c = changesIn(ideasNow.current, next); ideasNow.current = next; setIdeas(next); saveKey(KEYS.ideas, next).then((ok) => { if (!ok) toast("The idea couldn't be saved on this phone."); });
+    if (tell && ideaTabs.current) { try { ideaTabs.current.postMessage(c); } catch { /* only this tab */ } }
+  }, [toast]);
+  useEffect(() => {
+    let dead = false, ch = null;
+    loadKey(KEYS.ideas).then((r) => { if (dead) return; ideasNow.current = validIdeas(r.value); setIdeas(ideasNow.current); setIdeasReady(r.ok);
+      if (typeof BroadcastChannel !== "undefined") { ch = ideaTabs.current = new BroadcastChannel("voltflow-ideas"); ch.onmessage = ({ data }) => { if (data) putIdeas(applyChanges(ideasNow.current, { add: validIdeas(data.add), edit: validIdeas(data.edit), gone: strings(data.gone) }), false); }; } });
+    return () => { dead = true; if (ch) ch.close(); ideaTabs.current = null; };
+  }, [putIdeas]);
+  const changeIdea = useCallback((id, o) => putIdeas(ideasNow.current.map((i) => (i.id === id ? { ...i, ...o } : i))), [putIdeas]);
+  const nameIdea = useCallback(async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } }, [changeIdea]);
+  /* Returns the idea's id, and whether it was there already. */
+  const addIdea = useCallback((text) => {
+    const i = makeIdea(text); if (!i) return null;
+    const was = sameIdea(ideasNow.current, i); if (was) { toast(`Already in your ideas, saved ${ago(new Date(was.at).toISOString())}.`); return was.id; }
+    if (ideasNow.current.length >= MAX_IDEAS) { toast(`You have ${MAX_IDEAS} ideas, the most there can be. Delete a few first.`); return null; }
+    putIdeas([i, ...ideasNow.current]); toast("Saved to My ideas", { label: "Undo", run: () => putIdeas(ideasNow.current.filter((x) => x.id !== i.id)) }); nameIdea(i); return i.id;
+  }, [putIdeas, nameIdea, toast]);
+  const dropIdea = (i) => { putIdeas(ideasNow.current.filter((x) => x.id !== i.id)); toast("Idea deleted", { label: "Undo", run: () => { if (!ideasNow.current.some((x) => x.id === i.id)) putIdeas([i, ...ideasNow.current]); } }); };
+  const addShown = (text) => { const id = addIdea(text); if (id) setSheet((s) => (s && s.type === "ideas" ? { ...s, fresh: id } : s)); return id; };
+  useEffect(() => { if (shared && ideasReady) { const id = addIdea(shared); setShared(""); setSheet({ type: "ideas", fresh: id }); } }, [shared, ideasReady, addIdea]);
+  const ideasOpen = !!sheet && sheet.type === "ideas";
+  useEffect(() => { if (ideasOpen) ideasNow.current.filter((i) => i.raw).slice(0, 5).forEach(nameIdea); }, [ideasOpen, nameIdea]);
+  /* Saving is easy to do and easy to forget, so an old idea comes back at most once a day. */
+  const nudged = useRef(false);
+  useEffect(() => {
+    if (nudged.current || !ideasReady || !catalog || !hydrated || shared || sheet) return; nudged.current = true;
+    (async () => { const day = new Date().toDateString(), last = (await loadKey(KEYS.nudge)).value, i = last === day ? null : forgotten(ideasNow.current); if (!i) return;
+      saveKey(KEYS.nudge, day); changeIdea(i.id, { seen: Date.now() }); later(`Remember this idea? “${clip(i.title, 60)}”, saved ${ago(new Date(i.at).toISOString())}.`, { label: "See it", run: () => setSheet({ type: "ideas", fresh: i.id }) }, 12000); })();
+  }, [ideasReady, catalog, hydrated, shared, sheet, changeIdea, later]);
   /* One step in the browser's history per open sheet, so Android's Back closes them one at a time. */
   const depth = depthOf(sheet), steps = useRef(0), own = useRef(false);
   useEffect(() => {
@@ -1686,6 +1748,7 @@ export default function VoltFlow() {
       <div className={"vf-strip" + (compared.length ? " low" : "") + (active > 0 && !query && !stale && !install ? " quiet" : "")} ref={(el) => { if (el) el.inert = active > 0 && !query && !stale && !install; }}>
         {install && <Btn icon={Download} className="main" onClick={install}>Install app</Btn>}
         {!install && !query && <Btn icon={Link2} aria-label="Find a gadget from a video or link" onClick={() => setSheet({ type: "link", first: "" })}>From link</Btn>}
+        {!install && !query && <Btn icon={Lightbulb} aria-label={`My ideas, ${ideas.filter((i) => i.status !== "done").length} not done`} onClick={() => setSheet({ type: "ideas" })}>Ideas</Btn>}
         {query && <Btn icon={X} onClick={() => setQuery("")}>{clip(query, 18)}</Btn>}
         {catalog && <span className={"vf-status" + (stale ? " live" : "")} role="status">{fitCount.toLocaleString("en")} fit, {hunt && hunt.busy ? "searching the shops…" : <>{stale ? "prices from" : "checked"} {ago(catalog.generatedAt)}</>}</span>}
         {over.length > 0 && <button type="button" className="vf-over" onClick={() => setPref({ maxPrice: raiseTo })}>{over.length.toLocaleString("en")} over budget {prefs.stretch && !query ? "come last" : "hidden"}<b>Raise to {cap(raiseTo)}</b></button>}
@@ -1721,7 +1784,8 @@ export default function VoltFlow() {
     {sheet.type === "seek" && catalog && <SeekSheet product={sheet.product} quest={quest} catalog={catalog} aiKey={aiKey} hasKey={!!ghKey} pace={seekPace.current} prefs={prefs} onAiKey={saveAiKey} onSetup={() => push({ type: "hunt", setup: "" })} onSeek={seekShop} onOpen={openItem} onClose={close} />}
     {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}
-    {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
+    {sheet.type === "explore" && <ExploreSheet ideas={ideas.filter((i) => i.status !== "done").length} compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
+    {sheet.type === "ideas" && <IdeasSheet list={ideas} fresh={sheet.fresh} ready={ideasReady} onAdd={addShown} onChange={changeIdea} onDelete={dropIdea} onFind={(u) => push({ type: "link", first: u })} onClose={close} />}
     {sheet.type === "help" && <HelpSheet onClose={close} />}
     {sheet.type === "seen" && <SeenSheet recent={recentOnes()} hidden={hiddenOnes()} prefs={prefs} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} onRestore={unhide} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
@@ -1825,7 +1889,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
-.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-prog{display:grid;gap:8px}.vf-prog>div:first-child{display:flex;justify-content:space-between;gap:12px}.vf-prog span{font-variant-numeric:tabular-nums}.vf-prog small{color:var(--mut)}.vf-bar{height:8px;border-radius:8px;background:#26303a;overflow:hidden}.vf-bar i{display:block;height:100%;border-radius:8px;background:var(--grn);transition:width .5s linear}@media (prefers-reduced-motion:reduce){.vf-bar i{transition:none}}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-ideas{list-style:none;margin:0;padding:0;display:grid;gap:12px}.vf-ideas>li{display:grid;gap:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:#12171d;overflow-wrap:anywhere}.vf-ideas>li.fresh{border-color:var(--grn)}.vf-ideas small{color:var(--mut)}.vf-idea-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.vf-idea-top b{font-size:17px;line-height:1.3;padding-top:8px}.vf-idea-top a{color:var(--grn)}.vf-ideas textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font:inherit;font-size:16px;resize:vertical}.vf-prog{display:grid;gap:8px}.vf-prog>div:first-child{display:flex;justify-content:space-between;gap:12px}.vf-prog span{font-variant-numeric:tabular-nums}.vf-prog small{color:var(--mut)}.vf-bar{height:8px;border-radius:8px;background:#26303a;overflow:hidden}.vf-bar i{display:block;height:100%;border-radius:8px;background:var(--grn);transition:width .5s linear}@media (prefers-reduced-motion:reduce){.vf-bar i{transition:none}}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
 .vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}

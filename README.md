@@ -12,9 +12,13 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 
 ## Find a gadget from a video or link
 
-Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/match.js`, `src/find.js`). Brand, model, version and accessory must all agree, so a K2 Pro is never shown as a K2 Max and a case is never shown as the device; anything less certain is listed as similar. Without a Gemini key it can't recognise something that is only shown or spoken.
+Tap **From link** and paste a YouTube video or Short, another link, or a video's description. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/match.js`, `src/find.js`). Brand, model, version and accessory must all agree, so a K2 Pro is never shown as a K2 Max and a case is never shown as the device; anything less certain is listed as similar. Without a Gemini key it can't recognise something that is only shown or spoken.
 
 With your own Google Gemini key (**From link → Find products said or shown in videos**), Gemini also watches public YouTube videos and lists what is said or shown, with the moment it appears (`src/watch.js`). It then looks again, up close, at the moments where the model isn't settled, and compares them with similar products in the catalog. The same exact matching then looks for each one in the catalog. Whether that is free depends on your Google plan: check its limits, prices and terms, which are stricter in Europe.
+
+## My ideas
+
+Share a link to Voltflow from any app on Android and it is saved in **My ideas** at once, also offline (`src/ideas.js`). On an iPhone, where web apps can't receive shares, copy the link and tap **Paste a copied link**. Each idea has a name, a note and a status; **Find its products** opens it in From link. At most once a day the app brings back an unfinished idea that is at least three days old. Ideas are stored only on the phone and are part of the backup.
 
 ## A product that isn't in the catalog
 
@@ -60,9 +64,9 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and four services:
 
 - `api.github.com`, only with your own key, for **Search now** and the search on opening.
-- `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link.
+- `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link, and when you save one in My ideas.
 - `generativelanguage.googleapis.com` (Google Gemini), only with your own key, for YouTube links. It receives the link, title and description, and the names of similar catalog products for the second look. The key stays on the phone and is never exported.
-- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** or share a link to the app. It receives the link.
+- `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** for a link. It receives the link. Saving an idea doesn't use it.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
 

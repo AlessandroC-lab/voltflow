@@ -16,7 +16,7 @@ class Guard extends React.Component {
   state = { broken: false };
   static getDerivedStateFromError() { return { broken: true }; }
   save() {
-    const text = JSON.stringify({ app: "voltflow", version: 2, backup: true, exportedAt: new Date().toISOString(), items: read("wishlist") || [], prefs: read("prefs"), extra: read("extra"), seen: read("seen") });
+    const text = JSON.stringify({ app: "voltflow", version: 2, backup: true, exportedAt: new Date().toISOString(), items: read("wishlist") || [], prefs: read("prefs"), extra: read("extra"), seen: read("seen"), ideas: read("ideas") });
     const a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     a.href = url; a.download = "voltflow-backup.json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
