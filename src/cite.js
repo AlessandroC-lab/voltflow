@@ -75,17 +75,20 @@ export function sameModel(name, item) {
   return core.filter((t) => VARIANT.test(t) || (/\d/.test(t) && /[a-z]/.test(t) && !/^\d+(mm|dd|ba|w|k|mah)$/.test(t))).every((t) => text.has(t) || a.join("").includes(t));
 }
 
+/* The catalog's product for one exact name, or null. address: where its link goes, if it has one. */
+export function twinOf(index, name, address) {
+  const known = modelsOf(index), list = split(name), wrongBrand = (i) => list.some((w) => index.brands.has(w) && !norm(i.brand + " " + i.name + " " + i.merchant).includes(w));
+  const linked = address ? findProducts(index, [{ text: address, weight: 1 }]).items.find((f) => f.score >= 100) : null; if (linked) return linked.item;
+  const exact = identify(known, name, address ? urlWords(new URL(address)) : ""); if (exact) return exact;
+  const hit = findProducts(index, [{ text: name, weight: 1 }]).items.find((f) => !f.close && !wrongBrand(f.item) && !otherMaker(name, f.item) && sameModel(name, f.item));
+  return hit ? hit.item : null;
+}
 /* Everything the link names: the listed products first, each with its catalog twin when there is a sure one. */
 const models = new WeakMap();
 const modelsOf = (index) => models.get(index) || models.set(index, buildModels(index.items)).get(index);
 export function readCited(index, { title = "", text = "", page = false, extra = [] }) {
   const listy = /\b(top|best|\d+|gadgets?|finds|must.?haves?|essentials|favou?rite)\b/i.test(title);
-  const known = modelsOf(index), brands = index.brands, cited = citedIn(text, { page, chapters: listy }).map((c) => {
-    const words = split(c.name), wrongBrand = (i) => words.some((w) => brands.has(w) && !norm(i.brand + " " + i.name + " " + i.merchant).includes(w));
-    const linked = c.url ? findProducts(index, [{ text: c.url, weight: 1 }]).items.find((f) => f.score >= 100) : null;
-    const exact = !linked && identify(known, c.name, c.url ? urlWords(new URL(c.url)) : ""), hit = linked || (exact && { item: exact }) || findProducts(index, [{ text: c.name, weight: 1 }]).items.find((f) => !f.close && !wrongBrand(f.item) && !otherMaker(c.name, f.item) && sameModel(c.name, f.item));
-    return { ...c, item: hit ? hit.item : null };
-  });
+  const known = modelsOf(index), cited = citedIn(text, { page, chapters: listy }).map((c) => ({ ...c, item: twinOf(index, c.name, c.url) }));
   const got = new Set(cited.filter((c) => c.item).map((c) => c.item.id));
   /* Next, gadgets named in running text. */
   const free = findProducts(index, [...extra, { text: title, weight: 2 }, { text: page ? "" : plainLinks(text), weight: 1 }]);

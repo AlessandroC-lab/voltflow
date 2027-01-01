@@ -5,7 +5,8 @@ import {
   Link2, Scale, Gift, Compass, ShoppingBasket, Folder, Plus, Package, Gamepad2, Music, Plane, Home, Camera, GraduationCap, Laptop, Pencil, EyeOff, History, Undo2,
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
-import { readCited } from "./cite.js";
+import { readCited, twinOf } from "./cite.js";
+import { watch, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, progress as huntProgress, shopsFor } from "./hunt.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
@@ -23,7 +24,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto" };   // github: the key for Search now, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini" };   // github and gemini: keys, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
 const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
@@ -724,10 +725,19 @@ function HuntSheet({ catalog, hunt, first, setup: asked, prefs, setPref, hasKey,
     <p className="vf-fine">Shops release a few products a day, so a search often finds only new prices.</p>
   </Sheet>;
 }
-function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor }) {
+function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSearch, countFor }) {
   const index = useMemo(() => buildIndex(items), [items]);
   const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
-  useEffect(() => () => { run.current = -1; }, []);
+  const [eye, setEye] = useState(null), watching = useRef(null), [aiText, setAiText] = useState(""), [aiBad, setAiBad] = useState(""), [adding, setAdding] = useState(false);
+  const stopWatch = () => { if (watching.current) watching.current.abort(); watching.current = null; setEye(null); };
+  useEffect(() => () => { run.current = -1; if (watching.current) watching.current.abort(); }, []);
+  /* Gemini watches the video itself, at the same time as the description is read. */
+  const see = async (id, title, short, key = aiKey) => {
+    stopWatch(); const me = watching.current = new AbortController(); setEye({ id, title, short, busy: true });
+    try { const list = await watch(key, id, title, short, me.signal); if (watching.current === me) setEye({ id, title, short, list: list.map((p) => ({ ...p, item: twinOf(index, p.name) })) }); }
+    catch (e) { if (watching.current === me) setEye({ id, title, short, error: e.message, key: !!e.key }); }
+  };
+  const addAi = async () => { const k = readAiKey(aiText); if (!k) { setAiBad("That doesn't look like a Gemini key. It starts with AQ. or AIza."); return; } setAiBad(""); setAiText(""); setAdding(false); await onAiKey(k); const v = state && state.video && firstUrl(state.url); if (v) see(youtubeId(v), state.title, state.short, k); };
   const show = (src, rest) => setState({ ...rest, ...readCited(index, src) });
   /* A video or page is opened right away, since its title alone rarely names the products. Long pasted text is enough by itself. */
   const look = async (raw) => {
@@ -735,11 +745,12 @@ function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor })
     const me = ++run.current, u = firstUrl(value), id = youtubeId(u), alone = u && value.replace(u.href, "").trim().length < 200;
     const src = { title: "", text: alone ? "" : value, extra: [...(alone ? [{ text: value, weight: 1.2 }] : []), ...(u && !id && alone ? [{ text: urlWords(u) + "\n" + u.href, weight: 1.5 }] : [])] };
     const info = { url: !u || !alone ? "" : id ? "https://www.youtube.com/watch?v=" + id : u.href, video: !!id, src };
-    setState(null); setBusy("");
+    setState(null); setBusy(""); stopWatch(); info.short = !!id && /\/shorts\//.test(u.pathname);
     if (id) {
       setBusy("Asking YouTube for the title…");
       try { const t = await youtubeTitle(id); src.title = t.title; info.by = t.by; } catch (e) { info.note = /^40[0-4]$/.test(e.status) ? "YouTube says this video is private or doesn't exist." : "YouTube couldn't be reached. Check your connection."; }
       if (run.current !== me) return;
+      if (aiKey && !/private/.test(info.note || "")) see(id, src.title, info.short);
     }
     setBusy(""); const now = { ...info, title: src.title }; show(src, now);
     const known = u && !id && readCited(index, src).items.some((f) => f.score >= 100);   // a shop page that is in the catalog
@@ -756,31 +767,56 @@ function LinkSheet({ items, first, prefs, onClose, onOpen, onSearch, countFor })
   };
   useEffect(() => { if (first) look(first); }, []);
   const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) { setText(t); look(t); } } catch { const el = document.getElementById("vf-link"); if (el) el.focus(); } };
-  const s = state, main = s ? s.cited.filter((c) => c.how !== "gear") : [], gear = s ? s.cited.filter((c) => c.how === "gear") : [], none = s && !main.length && !s.items.length;
+  const list = (eye && eye.list) || [], same = (a, b) => (a.item && b.item ? a.item.id === b.item.id : a.name.toLowerCase() === b.name.toLowerCase());
+  const s = state && { ...state, cited: state.cited.filter((c) => !list.some((p) => same(p, c))), items: state.items.filter((f) => !list.some((p) => p.item && p.item.id === f.item.id)) };
+  const main = s ? s.cited.filter((c) => c.how !== "gear") : [], gear = s ? s.cited.filter((c) => c.how === "gear") : [], none = s && !main.length && !s.items.length;
   const inCatalog = (item, why) => <li key={item.id}>
     <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} exportMode={prefs.externalImgMode} /></button>
     <div><b>{item.name}</b><p><span>{eur(item.priceEur)}</span> <LandedNote item={item} prefs={prefs} /></p><p className="vf-fine">{why} · {item.merchant}</p></div>
     <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>;
   const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}</div></li>;
+  const HOW = { said: "Said", shown: "Shown", both: "Said and shown" };
+  const seen = (p) => { const at = seconds(p.time), where = at === null ? HOW[p.how] : `${HOW[p.how]} at ${p.time}`, link = state && state.cited.find((c) => c.url && same(p, c));
+    return p.item ? inCatalog(p.item, `${where} as “${clip(p.name, 44)}”`) : <li key={p.name}><div className="vf-cited"><b>{p.name}</b><small>{where}</small>
+      {link ? <OutLink href={link.url}>Open link<small>{hostOf(link.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(p.name)}>Search the web</OutLink>}
+      {at !== null && <OutLink href={`https://www.youtube.com/watch?v=${eye.id}&t=${at}s`}>Watch that moment</OutLink>}</div></li>; };
+  const group = (title, rows) => rows.length > 0 && <><h4>{title}</h4><ul className="vf-wish">{rows.map(seen)}</ul></>;
+  const setupAi = <div className="vf-install"><b>Let Gemini watch the video</b>
+    <p>Google's AI can find products that are only said or shown. It needs your own key:</p>
+    <ol className="vf-steps"><li><OutLink href={AI_KEY_PAGE}>Open Google AI Studio</OutLink> and sign in.</li><li>Tap <b>Create API key</b> and copy it.</li><li>Paste it here.</li></ol>
+    <label className="vf-field vf-key" htmlFor="vf-ai">Gemini key<input id="vf-ai" type="password" autoComplete="off" spellCheck="false" value={aiText} onChange={(e) => { setAiText(e.target.value); setAiBad(""); }} /></label>
+    {aiBad && <p className="vf-warn" role="alert">{aiBad}</p>}
+    <div className="vf-row"><Btn className="main" disabled={!aiText.trim()} onClick={addAi}>Save key</Btn><Btn onClick={() => { setAdding(false); setAiText(""); setAiBad(""); }}>Not now</Btn></div>
+    <p className="vf-fine">The key stays on this phone and goes only to Google, with the video's link and title. If your Google project has billing on, videos may cost money. In Europe, Google's terms may require a paid plan. Never share the key.</p></div>;
   return <Sheet title="Find from a link" onClose={onClose}>
     <p>Paste a YouTube video or Short, any other link, or a video's description.</p>
     <textarea id="vf-link" className="vf-paste" rows="3" aria-label="Link or text" placeholder="https://youtube.com/shorts/…" maxLength={60000} value={text} onChange={(e) => setText(e.target.value)} />
-    <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find products</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
-    {!s && !busy && <p className="vf-fine">Links are opened by Jina Reader (r.jina.ai), a free public service that sends back the page's text. It sees the link, so don't use private ones. It isn't an AI chat and costs nothing.</p>}
+    <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find products</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; stopWatch(); setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
+    {!s && !busy && <p className="vf-fine">Links are opened by Jina Reader (r.jina.ai), a free public service that sends back the page's text. It sees the link, so don't use private ones. It isn't an AI chat and costs nothing.{aiKey ? " YouTube videos are also watched by Google Gemini with your key." : ""}</p>}
+    {!aiKey && !busy && (adding ? setupAi : <Btn icon={Eye} onClick={() => setAdding(true)}>Find products said or shown in videos</Btn>)}
     <div role="status" className="vf-find-out">
       {s && s.title && <p className="vf-heard"><b>{s.title}</b>{s.by && <small>{s.by}</small>}</p>}
       {busy && <p className="vf-fine">{busy}</p>}
       {s && s.note && <p className="vf-warn">{s.note}</p>}
-      {s && none && !s.note && !busy && <p>{s.video ? "Neither the title nor the description names a product." : s.url ? "This page doesn't list a product I can recognise." : "No product is named in that text."}</p>}</div>
+      {eye && eye.busy && <p className="vf-fine">Gemini is watching the video. This can take a minute or two…</p>}
+      {eye && eye.error && <p className="vf-warn">{eye.error}</p>}
+      {eye && eye.list && !list.length && <p>Gemini found no product in the video itself.</p>}
+      {s && none && !list.length && !(eye && eye.busy) && !s.note && !busy && <p>{s.video ? "Neither the title nor the description names a product." : s.url ? "This page doesn't list a product I can recognise." : "No product is named in that text."}</p>}</div>
+    {eye && eye.error && <div className="vf-row">{!eye.key && <Btn icon={RefreshCw} onClick={() => see(eye.id, eye.title, eye.short)}>Watch it again</Btn>}{eye.key && <Btn onClick={() => { onAiKey(null); stopWatch(); setAdding(true); }}>Change the Gemini key</Btn>}</div>}
+    {group("In the video", list.filter((p) => p.sure && p.role === "featured"))}
+    {group("Also mentioned in the video", list.filter((p) => p.sure && p.role === "mentioned"))}
+    {group("In the video, exact model not certain", list.filter((p) => !p.sure && p.role !== "gear"))}
+    {list.length > 0 && <p className="vf-fine">Found by Google Gemini, which can be wrong. Check the model before you buy.</p>}
     {main.length > 0 && <><h4>{main.length === 1 ? "Cited product" : `${main.length} cited products`}</h4><ul className="vf-wish">{main.map((c) => (c.item ? inCatalog(c.item, `Cited as “${clip(c.name, 44)}”`) : elsewhere(c)))}</ul>
       {main.some((c) => !c.item) && <p className="vf-fine">Products without a price aren't in the catalog. Their links come from the video or page; Voltflow hasn't checked those shops.</p>}</>}
     {s && s.items.length > 0 && <><h4>{main.length ? "Also named, in the catalog" : "Named, in the catalog"}</h4><ul className="vf-wish">{s.items.map((f) => inCatalog(f.item, f.score >= 100 ? "Its shop link" : s.video ? "Named in the video" : s.url ? "Named on the page" : "Named in the text"))}</ul></>}
     {s && !busy && s.maybe.length > 0 && <><h4>Not sure, but similar</h4><ul className="vf-wish">{s.maybe.map((f) => inCatalog(f.item, `Similar to “${clip(f.why, 44)}”`))}</ul></>}
     {s && s.chips.length > 0 && <><h4>Boards and chips named</h4><div className="vf-row">{s.chips.map((c) => { const n = countFor(c); return n ? <Btn key={c} onClick={() => onSearch(c)}>{c}<small>{n} in catalog</small></Btn> : <span key={c} className="vf-badge dim">{c}</span>; })}</div></>}
     {gear.length > 0 && <><h4>What it was filmed with</h4><ul className="vf-wish">{gear.map((c) => (c.item ? inCatalog(c.item, `Cited as “${clip(c.name, 44)}”`) : elsewhere(c)))}</ul></>}
+    {group("Filmed with, seen in the video", list.filter((p) => p.role === "gear"))}
     {s && s.failed && !busy && <Btn icon={RefreshCw} onClick={() => { const { failed, note, ...was } = s; setState({ ...was, note: "" }); more({ ...was, note: "" }); }}>Try reading it again</Btn>}
     {s && s.title && !busy && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(s.title.slice(0, 120) + " buy")}>Search the web for this title</OutLink></p>}
-    <p className="vf-fine">It reads the title, description and lists. It can't see or hear the video, so a product that is only shown or spoken is missed.</p>
+    {aiKey ? <><p className="vf-fine">Gemini watches public YouTube videos only. For other links, the page's text is read.</p><Btn icon={Trash2} onClick={() => { stopWatch(); onAiKey(null); }}>Remove the Gemini key</Btn></> : <p className="vf-fine">Without a Gemini key it reads the title, description and lists, so a product that is only shown or spoken is missed.</p>}
   </Sheet>;
 }
 
@@ -974,11 +1010,11 @@ function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seen
     {catalog ? <table><tbody>{Object.entries(catalog.shops).map(([n, s]) => <tr key={n}><th scope="row">{n}</th><td>{s.count} gadgets, {ago(s.checkedAt)}</td></tr>)}<tr><th scope="row">Exchange rates</th><td>European Central Bank, {catalog.ratesDate}</td></tr></tbody></table> : <p className="vf-fine">Not loaded yet.</p>}
     <div className="vf-row"><Btn icon={RefreshCw} onClick={onRefresh}>Check for updates</Btn><Btn icon={Trash2} onClick={onReset}>Reset seen and skipped ({seenCount})</Btn></div>
     <h4>Backup</h4>
-    <p className="vf-fine">One file with your wishlist, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub key.</p>
+    <p className="vf-fine">One file with your wishlist, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub or Gemini key.</p>
     <div className="vf-row"><Btn icon={Download} onClick={onBackup}>Save a backup</Btn><label className="vf-btn"><Icon as={Upload} size={17} />Restore a backup<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readText(f, onRestore, toast); }} /></label></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking and no AI service. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
-    {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, lists, notes, settings and GitHub key from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking. Google Gemini, an AI service, is used only if you add your own key in Find from a link; it gets the YouTube link and title. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
+    {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, lists, notes, settings and saved keys from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
     <Btn icon={Info} onClick={onHelp}>How Voltflow works</Btn>
     {build && <p className="vf-fine">Version {build}</p>}
   </Sheet>;
@@ -1277,6 +1313,9 @@ export default function VoltFlow() {
   const [keyLoaded, setKeyLoaded] = useState(false);
   catalogNow.current = catalog;
   useEffect(() => { loadKey(KEYS.github).then((r) => { keyRead.current = true; setGhKey(readKey(r.value || "")); setKeyLoaded(true); }); return () => { huntRun.current++; }; }, []);
+  const [aiKey, setAiKey] = useState(null), [aiReady, setAiReady] = useState(false);
+  useEffect(() => { loadKey(KEYS.gemini).then((r) => { setAiKey(readAiKey(r.value || "")); setAiReady(true); }); }, []);
+  const saveAiKey = async (k) => { setAiKey(k); if (!(await saveKey(KEYS.gemini, k))) toast("The key couldn't be saved, so it works only until you close the app."); else if (!k) toast("Gemini key removed from this phone. Delete it in Google AI Studio too if you no longer need it."); };
   const saveGhKey = async (k) => { setGhKey(k); if (!(await saveKey(KEYS.github, k))) toast("The key couldn't be saved, so it works only until you close the app."); else if (!k) toast("Key removed from this phone. Delete it on GitHub too if you no longer need it."); };
   const startSearch = async (cat, fresh, auto) => {
     const key = fresh || ghKey, before = catalogNow.current, label = cat ? CATS[cat].label : "Everything", me = ++huntRun.current, live = () => huntRun.current === me;
@@ -1516,7 +1555,7 @@ export default function VoltFlow() {
       onSimilar={findSimilar} comparing={extra.compare.includes(sheet.item.id)} onCompare={compare} onList={() => push({ type: "list", id: sheet.item.id })} />}
     {sheet.type === "budget" && <BudgetSheet prefs={prefs} setPref={setPref} onClose={close} />}
     {sheet.type === "filter" && <FilterSheet prefs={prefs} setPref={setPref} counts={counts} query={query} setQuery={setQuery} found={fitCount} onClose={close} onHunt={() => setSheet({ type: "hunt" })} onLink={(t) => { if (t) setQuery(""); setSheet({ type: "link", first: t }); }} />}
-    {sheet.type === "link" && catalog && <LinkSheet key={sheet.first} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref(SHOW_ALL); setQuery(q); closeAll(); }} />}
+    {sheet.type === "link" && catalog && <LinkSheet key={`${sheet.first}|${aiReady}`} aiKey={aiKey} onAiKey={saveAiKey} items={catalog.items} first={sheet.first} prefs={prefs} onClose={close} onOpen={openItem} countFor={(q) => { const w = words(q); return catalog.items.filter((i) => { const h = haystack(i); return w.every((x) => h.includes(x)) && fitsBudget(i, prefs); }).length; }} onSearch={(q) => { setPref(SHOW_ALL); setQuery(q); closeAll(); }} />}
     {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}

@@ -1,6 +1,6 @@
 # Voltflow
 
-A swipeable feed of maker gadgets with prices landed in Italy. It is an installable web app: no account, no AI service, no tracking, no running cost.
+A swipeable feed of maker gadgets with prices landed in Italy. It is an installable web app: no account, no tracking, no AI service unless you add your own Gemini key, no running cost.
 
 ## How it works
 
@@ -12,7 +12,9 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 
 ## Find a gadget from a video or link
 
-Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/match.js`, `src/find.js`). Brand, model, version and accessory must all agree, so a K2 Pro is never shown as a K2 Max and a case is never shown as the device; anything less certain is listed as similar. It can't recognise something that is only shown or spoken.
+Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/match.js`, `src/find.js`). Brand, model, version and accessory must all agree, so a K2 Pro is never shown as a K2 Max and a case is never shown as the device; anything less certain is listed as similar. Without a Gemini key it can't recognise something that is only shown or spoken.
+
+With your own Google Gemini key (**From link → Find products said or shown in videos**), Gemini also watches public YouTube videos and lists what is said or shown, with the moment it appears (`src/watch.js`). The same exact matching then looks for each one in the catalog. Whether that is free depends on your Google plan: check its limits, prices and terms, which are stricter in Europe.
 
 ## Search now
 
@@ -51,10 +53,11 @@ Your wishlist, notes and settings are stored only on the phone. Uninstalling del
 
 ## What the app can reach
 
-The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and three services:
+The page's security policy allows only its own files, product photos from `cdn.shopify.com`, and four services:
 
 - `api.github.com`, only with your own key, for **Search now** and the search on opening.
 - `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link.
+- `generativelanguage.googleapis.com` (Google Gemini), only with your own key, for YouTube links. It receives the link and the title. The key stays on the phone and is never exported.
 - `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** or share a link to the app. It receives the link.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
