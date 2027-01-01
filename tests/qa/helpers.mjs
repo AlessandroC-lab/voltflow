@@ -37,6 +37,7 @@ export async function open({ store = {}, net = {}, path = "", sw = false, site =
     const body = q.postData(); log.calls.push({ host: u.hostname, url: u.href, method: q.method(), body, headers: q.headers() });
     if (u.hostname === "www.youtube.com") return answer(route, net.oembed, { body: { title: "qa-test- video", author_name: "QA" } });
     if (u.hostname === "r.jina.ai") return answer(route, net.reader, { type: "text/plain", body: "Title: qa\n\nMarkdown Content:\nnothing here\n" });
+    if (u.hostname === "api.microlink.io") return answer(route, net.preview, { body: { status: "success", data: {} } });
     if (u.hostname === "generativelanguage.googleapis.com") { if (net.slow) await wait(net.slow); return answer(route, net.gemini && (() => net.gemini(JSON.parse(body))), { status: 500, body: {} }); }
     if (u.hostname === "api.github.com") return answer(route, net.github && (() => net.github(q.method(), body && JSON.parse(body))), { body: { workflow_runs: [] } });
     log.outside.push(u.href); return route.abort();

@@ -7,10 +7,11 @@ import {
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited, twinOf } from "./cite.js";
 import { nearby, ofKind } from "./match.js";
-import { watch, recheck, describe, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
+import { watch, recheck, describe, describeUrl, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
+import { readLink } from "./links.js";
 import { findShops, fetchFound } from "./shops.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, newest as newestRun, shopsFor } from "./hunt.js";
-import { makeIdea, validIdeas, sameIdea, siteOf, pageTitle, firstWords, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
+import { makeIdea, validIdeas, sameIdea, siteOf, firstWords, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -943,8 +944,8 @@ function IdeasSheet({ list, fresh, ready, looking, aiKey, onAiKey, onLook, onAdd
       {i.orig && i.orig !== i.title && <small>Original title: {i.orig}</small>}
       <textarea rows={i.note ? 2 : 1} maxLength={2000} aria-label={`Note for ${i.title}`} placeholder="Add a note: parts, why you liked it…" value={i.note} onChange={(e) => onChange(i.id, { note: e.target.value })} />
       <div className="vf-pick words" role="group" aria-label={`Status of ${i.title}`}>{STATUS.map(([v, l]) => <button type="button" key={v} aria-pressed={i.status === v} onClick={() => onChange(i.id, { status: v })}>{l}</button>)}</div>
-      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}{isVideo(i) && aiKey && i.look !== 3 && looking.id !== i.id && <Btn icon={Eye} disabled={!!looking.id} onClick={() => onLook(i.id)}>Watch for details</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
-    <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished. Links you save are read by YouTube and Jina Reader, which see the link{aiKey ? `. Gemini turns that text into a title and summary, up to ${AUTO_LOOKS} a day, and can be wrong` : ""}.</p>
+      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}{isVideo(i) && aiKey && i.look !== 3 && looking.id !== i.id && <Btn icon={Eye} disabled={!!looking.id} onClick={() => onLook(i.id, true)}>Watch for details</Btn>}{i.url && i.raw && i.look > 0 && looking.id !== i.id && <Btn icon={RefreshCw} disabled={!!looking.id} onClick={() => onLook(i.id, false)}>Read it again</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
+    <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished. To find their titles, links you save are sent to the site itself, Jina Reader or Microlink{aiKey ? `. Gemini turns that text into a title and summary, up to ${AUTO_LOOKS} a day, and can be wrong` : ""}.</p>
   </Sheet>;
 }
 function ExploreSheet({ compared, saved, lists, ideas, go, onClose }) {
@@ -1686,25 +1687,27 @@ export default function VoltFlow() {
   const changeIdea = useCallback((id, o) => putIdeas(ideasNow.current.map((i) => (i.id === id ? { ...i, ...o } : i))), [putIdeas]);
   /* The title comes from YouTube at once. Then the link is read for what it is about, and Gemini, if there is a key, puts that in a clear title and summary. Watching the video takes long, so that happens only on a tap. */
   const nameIdea = useCallback(async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw || i.mine) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && !now.mine && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } }, [changeIdea]);
-  const [looking, setLooking] = useState({}), lookNow = useRef(""), keyNow = useRef(null); keyNow.current = aiKey;
+  const [looking, setLooking] = useState({}), lookNow = useRef(""), triedNow = useRef(new Set()), keyNow = useRef(null); keyNow.current = aiKey;
   const autoOk = async () => { const day = new Date().toDateString(), was = (await loadKey(KEYS.autolook)).value || {}, n = was.day === day ? was.n || 0 : 0; if (n >= AUTO_LOOKS) return false; await saveKey(KEYS.autolook, { day, n: n + 1 }); return true; };
   const lookAt = useCallback(async (id, watchIt) => {
     const find = () => ideasNow.current.find((x) => x.id === id), i = find(); if (!i || !i.url || lookNow.current) return false;
     const u = firstUrl(i.url), video = youtubeId(u), key = keyNow.current; if (watchIt && !(key && video)) return false;
-    lookNow.current = id; setLooking({ id, watchIt });
+    lookNow.current = id; setLooking({ id, watchIt }); if (!watchIt) { triedNow.current.add(id); changeIdea(id, { tries: i.tries + 1 }); }
     const use = (d, look) => { const now = find(); if (now) changeIdea(id, { about: d.about || now.about, parts: d.parts || now.parts, look, ...(d.title && !now.mine ? { title: d.title, orig: now.raw ? "" : now.orig || now.title, raw: false } : {}) }); };
     try {
       await nameIdea(i); if (!find()) return true;
       if (watchIt) { use(await describe(key, { id: video, title: find().orig || (find().raw ? "" : find().title), short: /\/shorts\//.test(i.url) }), 3); return true; }
-      const p = await readPage(video ? "https://www.youtube.com/watch?v=" + video : i.url, !!video), named = video ? "" : pageTitle(p.title), now = find(); if (!now) return true;
-      if (named && now.raw && !now.mine) changeIdea(id, { title: named, raw: false });
-      const about = video || pageTitle(p.title) ? firstWords(p.text) : ""; use({ about }, 1);
-      if (key && about && (await autoOk())) { try { use(await describe(key, { title: find() && !find().raw ? find().title : "", text: p.text }), 1); } catch (e) { if (e.key) toast(e.message); } }   // what was read stays
+      const p = await readLink(i.url, find().raw && !video), now = find(); if (!now) return true;
+      if (p.title && now.raw && !now.mine) changeIdea(id, { title: p.title.slice(0, 160), by: now.by || p.by, raw: false });
+      const about = firstWords(p.text), known = find() && !find().raw; use({ about }, known || about ? 1 : 2);
+      const text = p.text && p.text.length > 60 ? p.text : ""; if (!key || (known && !text && video) || !(await autoOk())) return true;
+      /* What was read stays when Gemini can't help. */
+      try { const d = text ? await describe(key, { title: known ? find().title : "", text }) : await describeUrl(key, i.url); if (d) use(d, 1); } catch (e) { if (e.key) toast(e.message); }
       return true;
     } catch (e) { if (watchIt) toast(e.message); else if (find() && navigator.onLine !== false) changeIdea(id, { look: 2 }); return !watchIt && navigator.onLine !== false; }
     finally { lookNow.current = ""; setLooking({}); }
   }, [changeIdea, nameIdea, toast]);
-  const lookAll = useCallback(async () => { for (let n = 0; n < AUTO_LOOKS; n++) { const i = ideasNow.current.find((x) => x.look === 0 && !x.about && x.status !== "done" && x.url); if (!i || !(await lookAt(i.id))) return; } }, [lookAt]);
+  const lookAll = useCallback(async () => { for (let n = 0; n < AUTO_LOOKS; n++) { const i = ideasNow.current.find((x) => x.url && !x.about && x.status !== "done" && !triedNow.current.has(x.id) && (x.look === 0 || (x.raw && x.tries < 3))); if (!i || !(await lookAt(i.id))) return; } }, [lookAt]);
   /* Returns the idea's id, and whether it was there already. */
   const addIdea = useCallback((text) => {
     const i = makeIdea(text); if (!i) return null;
@@ -1812,7 +1815,7 @@ export default function VoltFlow() {
     {sheet.type === "hunt" && catalog && <HuntSheet catalog={catalog} hunt={hunt} first={sheet.first} setup={sheet.setup} prefs={prefs} setPref={setPref} hasKey={!!ghKey} onHunt={startSearch} onKey={saveGhKey} onClose={close} onOpen={openItem} onShow={(c) => { jumpTop(); setQuery(""); setPref({ ...NO_FILTERS, selectedCategories: c ? [c] : [] }); closeAll(); }} />}
     {sheet.type === "wishlist" && <WishSheet list={wishlist} gone={gone} lists={lists} start={sheet} prefs={prefs} extra={extra} setExtra={setExtra} pool={pool} onClose={close} onOpen={openItem} onDelete={wish} onImport={importJson} toast={toast} onNote={(id, note) => setWishlist((w) => w.map((x) => (x.id === id ? { ...x, note } : x)))} onCompare={compare} onPickList={(id) => push({ type: "list", id })} onSetList={setList} onAddList={addList} onRename={renameList} onRemove={removeList} onShop={(name) => { setPref(SHOW_ALL); setQuery(name); closeAll(); }} />}
     {sheet.type === "explore" && <ExploreSheet ideas={ideas.filter((i) => i.status !== "done").length} compared={compared.length} saved={wishlist.length} lists={lists.length} onClose={close} go={(next) => push(next)} />}
-    {sheet.type === "ideas" && <IdeasSheet looking={looking} aiKey={aiKey} onAiKey={saveAiKey} onLook={(id) => lookAt(id, true)} list={ideas} fresh={sheet.fresh} ready={ideasReady} onAdd={addShown} onChange={changeIdea} onDelete={dropIdea} onFind={(u) => push({ type: "link", first: u })} onClose={close} />}
+    {sheet.type === "ideas" && <IdeasSheet looking={looking} aiKey={aiKey} onAiKey={saveAiKey} onLook={lookAt} list={ideas} fresh={sheet.fresh} ready={ideasReady} onAdd={addShown} onChange={changeIdea} onDelete={dropIdea} onFind={(u) => push({ type: "link", first: u })} onClose={close} />}
     {sheet.type === "help" && <HelpSheet onClose={close} />}
     {sheet.type === "seen" && <SeenSheet recent={recentOnes()} hidden={hiddenOnes()} prefs={prefs} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} onRestore={unhide} />}
     {sheet.type === "gift" && <GiftSheet items={pool} prefs={prefs} cost={cost} savedById={savedById} onClose={close} onOpen={openItem} onWish={wish} />}
