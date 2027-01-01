@@ -1,5 +1,5 @@
 // Offline support. The app shell is cached per build; the catalog is always fetched fresh when online.
-const SHELL = "voltflow-shell-9e195c15cb", DATA = "voltflow-data", PHOTOS = "voltflow-photos", MAX_PHOTOS = 150;
+const SHELL = "voltflow-shell-7610ef222d", DATA = "voltflow-data", PHOTOS = "voltflow-photos", MAX_PHOTOS = 150;
 const FILES = ["./", "./app.js", "./title.woff2", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", (e) => e.waitUntil((async () => {
   await (await caches.open(SHELL)).addAll(FILES.map((f) => new Request(f, { cache: "reload" })));
@@ -21,6 +21,7 @@ self.addEventListener("fetch", (e) => {
       return new Response(hit.body, { headers: { "content-type": "application/json", "x-voltflow-saved": "1" } });
     }
   })());
+  else if (url.origin === location.origin && url.pathname.endsWith("/found.json")) return;
   else if (url.origin === location.origin) e.respondWith((async () => (await (await caches.open(SHELL)).match(request.mode === "navigate" ? "./" : request)) || fetch(request))());
   else if (url.hostname === "cdn.shopify.com" && request.mode === "cors") e.respondWith((async () => {
     const c = await caches.open(PHOTOS), hit = await c.match(request); if (hit) return hit;

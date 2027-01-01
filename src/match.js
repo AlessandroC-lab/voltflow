@@ -123,3 +123,16 @@ export function clashes(line, why, item) {
   const has = words(item.name), next = t[at + w.length], own = words(item.brand).some((b) => w.includes(b));
   return (!own && at > 0 && otherMaker(t[at - 1], item)) || (!!next && !has.includes(next) && ((CHIP.test(next) && has.some((x) => CHIP.test(x))) || (VERSION.has(next) && next.length > 1) || /^\d(\.\d)?$/.test(next)));
 }
+const PARTS = set("case cable adapter stand strap battery tips keycap bumper clone firmware dock lens"), SPARE = set("handle grip pouch skin film glass vetro pellicola cinturino supporto batteria caricabatterie ricambio spare parts accessory accessories refurbished ricondizionato ricondizionata usato used");
+/* One shop listing against the product asked for: the whole model name in one piece, no other version after it, and not an accessory for it. */
+export function isListing(wanted, name, brand = "") {
+  const own = new Set(words(brand)), all = words(name); let w = words(wanted).filter((x) => !own.has(x) && !DESCR.has(x)); if (w.join("").length < 3) w = words(wanted).filter((x) => !own.has(x));   // "Nothing Ear (a)"
+  const t = all.filter((x) => !own.has(x) && (!DESCR.has(x) || w.includes(x) || /^(for|per|with|con)$/.test(x)));
+  if (!w.length || (w.length === 1 && w[0].length < 3) || w.every((x) => ACCESSORY[x])) return false;
+  const maker = words(wanted)[0]; if (own.size && !own.has(maker) && !all.includes(maker) && !w.includes(maker)) return false;
+  const at = t.findIndex((_, n) => w.every((x, k) => t[n + k] === x)); if (at < 0) return false;
+  const next = t[at + w.length], asked = new Set(words(wanted));
+  if (next && ((VERSION.has(next) && next.length > 1) || /^\d(\.\d)?$/.test(next))) return false;
+  if (t.slice(0, at).some((x) => /^(for|per|with|con)$/.test(x))) return false;
+  return !all.some((x) => !asked.has(x) && ((PARTS.has(ACCESSORY[x]) && all.indexOf(x) < all.indexOf(w[0])) || SPARE.has(x)));
+}

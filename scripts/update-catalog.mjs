@@ -2,6 +2,8 @@
 // Shop text is treated as data: tags are stripped here and the app renders it as plain text.
 import { tidy } from "./tidy.mjs";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { loadFound, readPage, isSame } from "./add-shops.mjs";
 
 const OUT = new URL("../public/catalog.json", import.meta.url);
 // "rated": the store's Trustpilot average (December 2026), noted only when it is below 3.5. The app shows it on the card.
@@ -53,6 +55,9 @@ const SHOPS = [
   { host: "store.freenove.com", name: "Freenove", origin: "non_eu", brand: "Freenove", min: 6 },
   { host: "www.petoi.com", name: "Petoi", origin: "non_eu", brand: "Petoi", min: 15 },
 ];
+/* Shops the app found for a product that was missing. Their whole list is read only where it can be, and only for tech. */
+const TECH = /keyboard|\bmouse\b|headphone|earphone|earbud|headset|speaker|soundbar|microphone|camera|webcam|charger|power ?bank|\bhub\b|dock|monitor|projector|smart ?(watch|home|light|lock|plug|display|band|ring|scale)|tracker|console|controller|gamepad|handheld|e-?reader|tablet|robot|drone|3d printer|esp32|arduino|raspberry|sensor|lamp|\bled\b|\bdac\b|amplifier|multimeter|soldering|router|\bnas\b|synth|stream deck|tastiera|cuffie|auricolari|altoparlante|caricatore|fotocamera|lampada|stampante 3d/i;
+for (const f of loadFound().shops) SHOPS.push({ host: f.host, name: SHOPS.some((s) => s.name.toLowerCase() === f.name.toLowerCase()) ? f.host : f.name, origin: f.eu ? "eu_store" : "non_eu", found: true, everyday: true, vendorNames: true, resells: true, feed: f.feed && !SHOPS.some((s) => s.host === f.host), pages: f.pages, only: TECH, caps: { cool_tech: 60, audio: 40 } });
 const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 900;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -189,7 +194,7 @@ function convert(p, shop, fx) {
   if (shop.audio && !ear && /^headphones$/i.test(type) && !EAR.test(title)) title += " Headphones";
   const was = +v.compare_at_price || 0, off = was > +v.price ? Math.round((1 - v.price / was) * 100) : 0;
   const several = new Set(p.variants.map((x) => x.price)).size > 1;
-  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.resells ? "Euro shop run from Germany" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
+  const pros = [shop.origin === "eu_stock" ? "Ships from inside the EU" : shop.found ? "Found for a product you looked for" : shop.resells ? "Euro shop run from Germany" : shop.origin === "eu_store" ? "Sold by the brand's EU store" : "Sold directly by " + shop.name, "In stock at the last check"]; if (off >= 5 && off < 85) pros.push(`Listed at ${off}% off`);
   const cav = [];
   if (shop.rated) cav.push(`Buyers rate this store ${shop.rated} out of 5 on Trustpilot, mostly over support. A big retailer may be safer.`);
   if (category === "lora_rf" && /lora|433|868|915/i.test(title + body)) cav.push("Choose the 868 MHz version for Europe.");
@@ -216,11 +221,33 @@ function launched(p) {
   return age(at) >= 0 && age(at) <= 21 && age(made) <= 120 ? { launched: new Date(at).toISOString().slice(0, 10) } : {};
 }
 
+/* One product page of a shop that was found. It must still show the product that was asked for. */
+async function readPicks(shop, rates) {
+  const out = [];
+  for (const { url, want } of shop.pages || []) {
+    const id = "found-" + createHash("sha256").update(url).digest("hex").slice(0, 14);
+    try {
+      const p = await readPage(url), fx = rates[p.currency]; if (!p.stock || !fx || !isSame(want, p)) continue;
+      const title = p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name, like = { everyday: true, name: shop.name }, category = categorise(title, "", "", like, p.about) || "cool_tech", price = Math.round((p.price / fx) * 100) / 100, ear = category === "audio";
+      const sp = specs(category, title, p.about, ""); if (ear) sp.connectivity = isWireless(title, "", p.about, like) ? "Bluetooth" : "Wired";
+      out.push({ id, name: clip(title, 100), brand: p.brand || clip(title.split(" ")[0], 30), mpn: p.mpn || null, category, priceEur: price, priceNote: p.currency === "EUR" ? "Shop price; shipping extra" : `Converted from ${p.price} ${p.currency} at the ECB rate; shipping extra`, originZone: shop.origin, merchant: shop.name, url, imageUrl: p.image ? p.image + (p.image.includes("?") ? "&" : "?") + "width=720" : null,
+        hook: hook(title, p.about) || "See the shop page for details.", specs: sp, pros: ["Found for a product you looked for", "In stock at the last check"], caveat: clip(`This shop was found by a web search, so check its terms and shipping to Italy. ${shop.origin === "non_eu" ? "It may ship from outside the EU." : ""}`, 190), svgVariant: variantFor(category, title), picked: true });
+    } catch (e) { const was = old.items.find((i) => i.id === id); if (was) out.push(was); console.warn(`${shop.name}: ${url} (${e.message})`); }
+    await sleep(500);
+  }
+  return out;
+}
 async function readShop(shop, rates) {
+  if (!shop.found) return readFeedOf(shop, rates);
+  const picks = await readPicks(shop, rates); let rest = [];
+  if (shop.feed) { try { rest = (await readFeedOf(shop, rates)).filter((i) => !picks.some((p) => p.url === i.url)); } catch (e) { console.warn(`${shop.name}: list not read (${e.message})`); rest = old.items.filter((i) => i.merchant === shop.name && !i.picked); } }
+  return [...picks, ...rest];
+}
+async function readFeedOf(shop, rates) {
   /* country=IT asks for the price an Italian visitor sees. A shop's stated currency can be wrong, so it is
      read from a product page and that product's price must equal the feed's, or the shop is skipped. */
   const raw = [];
-  for (let page = 1; page <= 90; page++) {
+  for (let page = 1; page <= (shop.found ? 8 : 90); page++) {
     const { products } = await (await get(`https://${shop.host}/products.json?limit=250&country=IT&page=${page}`)).json();
     if (!Array.isArray(products)) throw new Error("unexpected feed");
     raw.push(...products); if (products.length < 250) break;
@@ -256,9 +283,9 @@ try {
 
 /* A search started by hand can be for one category: then only the shops that sell it are read. Any read in the last ten minutes are left alone. */
 const ONE = { "Cool Tech": "cool_tech", "ESP32": "esp32", "LoRa / RF": "lora_rf", "Earphones": "audio", "Arduino / Pico": "arduino_pico", "Displays / HID": "displays_hid", "Sensors / Tools": "tools_robotics" }[process.env.CATEGORY];
-const byHand = !!process.env.CATEGORY, sells = new Set(old.items.filter((i) => i.category === ONE).map((i) => i.merchant));
-const due = SHOPS.filter((s) => (!ONE || sells.has(s.name)) && !(byHand && Date.now() - Date.parse((old.shops[s.name] || {}).checkedAt) < 10 * 60e3));
-if (!due.length) { console.log("Those shops were read minutes ago; nothing to do."); process.exit(0); }
+const asked = process.env.REQUEST ? loadFound().last : null, byHand = !!process.env.CATEGORY, sells = new Set(old.items.filter((i) => i.category === ONE).map((i) => i.merchant));
+const due = asked ? SHOPS.filter((s) => s.found && asked.results.some((r) => r.ok && r.host === s.host)) : SHOPS.filter((s) => (!ONE || sells.has(s.name)) && !(byHand && Date.now() - Date.parse((old.shops[s.name] || {}).checkedAt) < 10 * 60e3));
+if (!due.length && !asked) { console.log("Those shops were read minutes ago; nothing to do."); process.exit(0); }
 console.log(`Reading ${due.length} of ${SHOPS.length} shops`);
 const now = new Date().toISOString(), shops = {};
 /* Most shops share one host, so only a few are read at a time. The biggest one starts first. */
@@ -271,7 +298,7 @@ const queue = [...SHOPS].sort((a, b) => (b.name === "The Pi Hut") - (a.name === 
   }
 }, parts = [];
 await Promise.all(Array.from({ length: 5 }, async () => { while (queue.length) parts.push(await read(queue.shift())); }));
-if (due.every((s) => shops[s.name].error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
+if (due.length && due.every((s) => shops[s.name].error)) { console.error("Every shop failed, so the catalog was left unchanged."); process.exit(1); }
 const VARIANT = /\b(black|white|cool white|warm white|red|blue|green|yellow|pink|purple|gr[ea]y|silver|gold|orange|clear|transparent|cherry|titanium|beige|brown|nero|nera|bianc[oa]( (caldo|freddo))?|ross[oa]|blu|verde|giall[oa]|rosa|viola|arancione|grigi[oa]|iso(-\w+)?|ansi|layout|german|french|spanish|italian|nordic|swiss|uk|limited|special|edition|versione?|led|leds|only)\b/g;
 /* One product sold by several shops appears once: the EU shop's listing if there is one, otherwise the cheapest. */
 const GENERIC = /^(\d+(\.\d+)?mm|\d+(dd|ba|est|bc)\S*|in-?ears?|iems?|earphones?|headphones?|earbuds?|headsets?|hi-?fi|hi-?res|dynamic|planar|driver|drivers|dual|triple|three|two|single|balanced|portable|usb|dac\S*|amp|desktop|bluetooth|wireless|flagship|universal|wired|open-?back|closed?-?back|over-?ear|hybrid|audio|with|fully|decoder|high|hybrids?|magnetic|electrostatic|monitor|music|\W+)$/i;
@@ -310,9 +337,9 @@ function alreadySold(all) {
     return false;
   };
 }
-const ready = parts.flat().map(tidy).filter(Boolean), sold = alreadySold(ready);
+const ready = parts.flat().map((i) => (i.picked ? i : tidy(i))).filter(Boolean), sold = alreadySold(ready);
 const taken = new Set(), items = [], merged = [], owner = new Map(), variants = new Set();
-for (const i of ready.filter((i) => !RESELLERS.has(i.merchant) || !sold(i)).sort((a, b) => better(a) - better(b))) {
+for (const i of ready.filter((i) => i.picked || !RESELLERS.has(i.merchant) || !sold(i)).sort((a, b) => better(a) - better(b))) {
   const k = sameKeys(i), hit = k.find((x) => taken.has(x)); if (hit) { merged.push(`${i.merchant}: ${i.name} [${hit}]`); if (hit[0] === "v") variants.add(owner.get(hit)); } else items.push(i);
   if (!hit) k.forEach((x) => { taken.add(x); owner.set(x, i); });
 }

@@ -1,0 +1,91 @@
+// "Find a shop that sells it": checks shops the app suggests for one product and keeps the good ones in public/found.json.
+// REQUEST comes from the app as JSON. Nothing in it is trusted: each shop is opened here, and only what its own page says is used.
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+import { buildModels, identify, isListing, otherMaker } from "../src/match.js";
+
+const FILE = new URL("../public/found.json", import.meta.url), MAX_SHOPS = 40;
+const UA = { "User-Agent": "voltflow-catalog/1.0 (personal catalog)", "Accept-Language": "it-IT,it;q=0.9,en;q=0.8" };
+const text = (s, n) => String(typeof s === "string" || typeof s === "number" ? s : "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&quot;|&#34;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+export const goodHost = (h) => typeof h === "string" && h.length < 100 && /^(?=.*[a-z])([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/.test(h) && !/\.(local|internal|localhost|test|example|invalid|onion|home|lan)$/.test(h);
+const bare = (h) => h.replace(/^www\./, "");
+export function loadFound() { try { const f = JSON.parse(fs.readFileSync(FILE, "utf8")); return { shops: Array.isArray(f.shops) ? f.shops : [], last: f.last || null }; } catch { return { shops: [], last: null }; } }
+const save = (f) => fs.writeFileSync(FILE, JSON.stringify(f, null, 1) + "\n");
+async function open(url, host) {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 429 || r.status === 503 ? "the shop doesn't let apps read it" : r.status === 404 ? "the product page is gone" : "the shop answered with an error");
+  const at = new URL(r.url); if (at.protocol !== "https:" || (bare(at.hostname) !== bare(host) && !at.hostname.endsWith("." + bare(host)))) throw new Error("the link leads to another site");
+  if (+r.headers.get("content-length") > 8e6) throw new Error("the page is too big");
+  return r;
+}
+/* The product a page describes to search engines (schema.org), which is where its price and stock are stated. */
+export function productOn(html) {
+  const found = [], walk = (o, d = 0) => { if (!o || typeof o !== "object" || d > 8) return; if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; } const t = [].concat(o["@type"] || []); if (t.includes("Product") || t.includes("ProductGroup")) found.push(o); for (const k of ["@graph", "mainEntity", "hasVariant", "itemListElement", "item"]) walk(o[k], d + 1); };
+  for (const m of String(html).slice(0, 6e6).matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) { try { walk(JSON.parse(m[1].trim().replace(/[\u0000-\u001f]+/g, " "))); } catch { /* broken data */ } }
+  for (const p of found) {
+    const offers = [p.offers].flat().flatMap((o) => (o && o.offers ? [o.offers].flat().concat(o) : o)).filter(Boolean);
+    const prices = offers.map((o) => { const s = [o.priceSpecification].flat()[0] || {}; return { price: Number(String(o.price ?? o.lowPrice ?? s.price ?? "").replace(/,(\d{2})$/, ".$1")), currency: text(o.priceCurrency || s.priceCurrency, 3).toUpperCase(), stock: String(o.availability || "") }; }).filter((o) => o.price > 0 && o.currency);
+    const open = prices.filter((o) => !/OutOfStock|SoldOut|Discontinued|PreOrder|BackOrder/i.test(o.stock)).sort((a, b) => a.price - b.price)[0];
+    if (!prices.length) continue;
+    return { name: text(p.name, 140), brand: text(p.brand && typeof p.brand === "object" ? [p.brand].flat()[0].name : p.brand, 30), about: text(p.description, 1500), price: open ? open.price : 0, currency: (open || prices[0]).currency, stock: !!open, mpn: text(p.mpn || p.sku, 40) };
+  }
+  return null;
+}
+/* Is it the very product that was asked for, and not another version or an accessory? */
+export function isSame(wanted, p) {
+  const item = { id: "x", name: p.name, brand: p.brand || p.name.split(" ")[0], merchant: "", priceEur: 1 };
+  if (isListing(wanted, p.name, p.brand)) return true;
+  return !/\b(custodia|cover|case|per|for)\b/i.test(p.name.slice(0, 40)) && !!identify(buildModels([item]), wanted) || (!otherMaker(wanted, item) && !!identify(buildModels([{ ...item, name: p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name }]), wanted));
+}
+async function readFeed(host) { try { const j = await (await open(`https://${host}/products.json?limit=5&country=IT`, host)).json(); return Array.isArray(j.products) && j.products.length > 0; } catch { return false; } }
+async function shopifyPage(host, wanted, url) {
+  const tries = url && /\/products\/[^/?#]+/.test(url) ? [url.match(/\/products\/([^/?#]+)/)[1]] : [];
+  try { const j = await (await open(`https://${host}/search/suggest.json?q=${encodeURIComponent(wanted)}&resources[type]=product&resources[limit]=8`, host)).json(); tries.push(...j.resources.results.products.map((p) => p.handle)); } catch { /* no search */ }
+  for (const h of [...new Set(tries)].slice(0, 6)) {
+    try { const { product: p } = await (await open(`https://${host}/products/${encodeURIComponent(decodeURIComponent(h))}.json?country=IT`, host)).json(); if (isSame(wanted, { name: text(p.title, 140), brand: text(p.vendor, 30) })) return `https://${host}/products/${p.handle}`; } catch { /* next one */ }
+  }
+  return null;
+}
+/* What one page sells now. Used when a shop is added and at every later search. */
+export async function readPage(url) {
+  const host = new URL(url).hostname, handle = (url.match(/\/products\/([^/?#]+)/) || [])[1];
+  if (handle) { try {
+    const { product: p } = await (await open(`https://${host}/products/${handle}.json?country=IT`, host)).json(), v = p.variants.map((x) => ({ price: +x.price, currency: x.price_currency })).filter((x) => x.price > 0 && x.currency).sort((a, b) => a.price - b.price)[0], img = ((p.image || (p.images || [])[0]) || {}).src;
+    let stock = true; try { stock = (await (await open(`https://${host}/products/${handle}.js`, host)).json()).available !== false; } catch { /* not stated */ }
+    if (v) return { name: text(p.title, 140), brand: text(p.vendor, 30), about: text(p.body_html, 1500), ...v, stock, mpn: "", image: /^https:\/\/cdn\.shopify\.com\//.test(img || "") ? img : null };
+  } catch { /* read it as an ordinary page */ } }
+  const p = productOn(await (await open(url, host)).text()); if (!p) throw new Error("the page doesn't state a price the app can read"); return p;
+}
+async function check(s, wanted) {
+  const name = text(s && s.name, 40), host = String((s && s.host) || "").toLowerCase(), out = { host, name: name || host };
+  try {
+    if (!goodHost(host)) throw new Error("the address isn't valid");
+    if (!(s.official === true || (+s.rating >= 3.5 && +s.rating <= 5 && +s.reviews >= 25))) throw new Error("its ratings are too low or too few");
+    let url = null; try { const u = new URL(s.url); if (u.protocol === "https:" && bare(u.hostname) === bare(host)) url = u.origin + u.pathname + (/[?&](id|p|product|sku|cod)=/i.test(u.search) ? u.search : ""); } catch { /* search the shop instead */ }
+    const at = url ? new URL(url).hostname : host, feed = await readFeed(at);
+    if (feed) url = (await shopifyPage(at, wanted, url)) || null;
+    if (!url) throw new Error("the product wasn't found there");
+    const p = await readPage(url);
+    if (!isSame(wanted, p)) throw new Error(`its page shows another product (${p.name.slice(0, 50)})`);
+    if (!p.stock) throw new Error("it's out of stock there");
+    return { ...out, ok: true, shop: { host: at, name: out.name, eu: s.eu === true, feed, page: { url, want: wanted } } };
+  } catch (e) { return { ...out, ok: false, why: e.name === "TimeoutError" ? "the shop didn't answer" : /fetch failed|JSON/.test(e.message) ? "the shop couldn't be read" : text(e.message, 120) }; }
+}
+export async function add(raw, known = []) {
+  const q = JSON.parse(raw), id = /^[a-z0-9]{6,30}$/.test(q.id) ? q.id : "none", f = loadFound();
+  if (q.remove) { f.shops = f.shops.filter((s) => s.host !== q.remove); f.last = { id, removed: text(q.remove, 100), results: [] }; save(f); return f; }
+  const wanted = text(q.product, 90); if (wanted.length < 3 || !Array.isArray(q.shops)) throw new Error("bad request");
+  const seen = new Set(), list = q.shops.filter((s) => s && s.host && !seen.has(s.host) && seen.add(s.host)).slice(0, 6), results = await Promise.all(list.map((s) => check(s, wanted)));
+  let n = 0;
+  for (const r of results) if (r.ok) {
+    if (++n > 3) { r.ok = false; r.why = "three other shops were enough"; delete r.shop; continue; }
+    const old = f.shops.find((s) => bare(s.host) === bare(r.shop.host)), name = [...known, ...f.shops.filter((s) => s !== old).map((s) => s.name)].some((k) => k.toLowerCase() === r.name.toLowerCase()) ? bare(r.shop.host) : r.name;
+    const page = r.shop.page;
+    if (old) { old.pages = [page, ...old.pages.filter((p) => p.url !== page.url)].slice(0, 30); r.name = old.name; }
+    else { f.shops.push({ host: r.shop.host, name, eu: r.shop.eu, feed: r.shop.feed && !known.includes(name), pages: [page], added: new Date().toISOString().slice(0, 10) }); r.name = name; }
+    r.host = r.shop.host; r.url = page.url; delete r.shop;
+  }
+  f.shops = f.shops.slice(-MAX_SHOPS); f.last = { id, product: wanted, at: new Date().toISOString(), results }; save(f);
+  return f;
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) { const f = await add(process.env.REQUEST); console.log(JSON.stringify(f.last, null, 1)); }

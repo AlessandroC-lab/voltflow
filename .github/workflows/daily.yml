@@ -10,6 +10,10 @@ on:
         type: choice
         default: Everything
         options: [Everything, Cool Tech, ESP32, LoRa / RF, Earphones, Arduino / Pico, Displays / HID, Sensors / Tools]
+      request:
+        description: Used by the app to find a shop for one product. Leave empty.
+        type: string
+        default: ""
   push:
     branches: [main]
 
@@ -37,12 +41,14 @@ jobs:
           echo "read=$read" | tee -a "$GITHUB_OUTPUT"
       - name: Read shop feeds
         if: steps.due.outputs.read == 'yes'
-        env: { CATEGORY: "${{ inputs.category }}" }
-        run: node scripts/update-catalog.mjs
+        env: { CATEGORY: "${{ inputs.category }}", REQUEST: "${{ inputs.request }}" }
+        run: |
+          if [ -n "$REQUEST" ]; then node scripts/add-shops.mjs; fi
+          node scripts/update-catalog.mjs
       - name: Save the catalog
         if: steps.due.outputs.read == 'yes'
         run: |
-          git add public/catalog.json
+          git add public/catalog.json public/found.json
           git diff --cached --quiet && exit 0
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Catalog update"
           git push || { git pull --rebase && git push; }

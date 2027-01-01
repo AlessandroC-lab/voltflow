@@ -16,6 +16,10 @@ Tap **From link** and paste a YouTube video or Short, another link, or a video's
 
 With your own Google Gemini key (**From link → Find products said or shown in videos**), Gemini also watches public YouTube videos and lists what is said or shown, with the moment it appears (`src/watch.js`). It then looks again, up close, at the moments where the model isn't settled, and compares them with similar products in the catalog. The same exact matching then looks for each one in the catalog. Whether that is free depends on your Google plan: check its limits, prices and terms, which are stricter in Europe.
 
+## A product that isn't in the catalog
+
+**Find a shop for it** (under a search or in **From link**) needs both the Gemini and the GitHub key. Gemini searches the web for shops (`src/shops.js`); only makers' own stores and shops it finds rated 3.5 of 5 or better by at least 25 buyers go on. The GitHub job then opens each one (`scripts/add-shops.mjs`) and adds it only if it sells that exact model, in stock, with a readable price. Added shops are kept in `public/found.json`, read at every later search and removed in Settings. Shops that block automated reading can't be added; the app links to them instead.
+
 ## Search now
 
 **Categories → Search the shops for new gadgets now** starts the same search by hand, for one category or for everything. Either press **Run workflow** on GitHub, or give the app a fine-grained GitHub key limited to this repository with only *Actions: Read and write*. The key is stored on the phone, is never exported, and goes only to `api.github.com`. Shops read in the last ten minutes are skipped.

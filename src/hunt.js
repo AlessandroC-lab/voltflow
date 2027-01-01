@@ -22,6 +22,8 @@ async function ask(key, path, body) {
   return r.status === 204 ? null : r.json().catch(() => null);
 }
 export const start = (key, label) => ask(key, "/dispatches", { ref: "main", inputs: { category: label } });
+/* Asks the same job to check the shops found for one product, or to forget one. */
+export const request = (key, what) => ask(key, "/dispatches", { ref: "main", inputs: { request: JSON.stringify(what) } });
 /* "running", "done" or "failed" for the newest hand-started job since `since`; null while GitHub hasn't listed it yet. */
 export async function progress(key, since) {
   const d = await ask(key, "/runs?event=workflow_dispatch&per_page=5"), run = ((d && d.workflow_runs) || []).find((x) => Date.parse(x.created_at) >= since - 60e3);
