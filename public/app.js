@@ -17,6 +17,9 @@ Error generating stack: `+l.message+`
 - Never guess. If the exact model isn't said or readable, set sure to false and name only what you can tell, such as "65W USB-C charger".
 - A comparison, joke or metaphor isn't a product. In "your drone needs a mouse to hover" the product is the optical flow sensor that works like one, not a mouse. Name the thing that is really used.
 - In electronics and DIY videos list the boards, sensors, modules and kits that are used or explained, also when only their function is described. Read the markings on chips and boards and give the part number, such as "VL53L1X".
+- When one board carries several parts, such as a small camera lens next to a two-window laser distance sensor, list each part by itself.
+- In animations and drawings nothing has a readable label: say what each part is from its shape and what is said about it, set sure to false and fill in usual.
+- A thing that is only taken apart or shown to explain how another one works is "mentioned", not "featured".
 - role: "featured" for what the video presents or recommends, "mentioned" for comparisons and passing mentions, "gear" for what it was filmed with.
 - Leave out apps, services, websites, channels and people. List each product once, in order of appearance.
 - Check each name against the description below: when it lists the same product, use its exact spelling and version. Don't add products that only the description names.
