@@ -15,6 +15,14 @@ const keyOf = (i) => { const u = i.url && firstUrl(i.url), id = u && youtubeId(u
 export const sameIdea = (list, i) => list.find((x) => keyOf(x) === keyOf(i)) || null;
 export const siteOf = (i) => { try { return new URL(i.url).hostname.replace(/^(www|m)\./, ""); } catch { return ""; } };
 
+/* Links that open something private: personal documents and mail, or addresses that carry a login code. They are never sent to a reading service by themselves. */
+const PERSONAL = /^(docs|drive|mail|calendar|photos|meet|keep|accounts)\.google\.com$|(^|\.)(photos\.app\.goo\.gl|dropbox\.com|onedrive\.live\.com|1drv\.ms|sharepoint\.com|icloud\.com|wetransfer\.com|we\.tl|box\.com|outlook\.\w+(\.\w+)?|teams\.microsoft\.com|zoom\.us|slack\.com|web\.whatsapp\.com|wa\.me|paypal\.com)$|(^|\.)(local|internal|lan|home|localhost)$|^localhost$|^[\d.]+$|^\[/i;
+const SECRET = /^(.*[-_])?(token|key|apikey|api_key|auth|authorization|sig|signature|session|sessionid|sid|password|passwd|pwd|secret|code|otp|invite|ticket|credential|jwt|rlkey|resourcekey|email)$/i;
+export function isPrivate(url) {
+  let u; try { u = new URL(url); } catch { return true; }
+  return PERSONAL.test(u.hostname) || [...u.searchParams.keys()].some((k) => SECRET.test(k)) || /\/(reset|invite|verify|confirm|unsubscribe|magic|activate|oauth|signin|login|account|private)(\/|$)/i.test(u.pathname)
+    || u.pathname.split("/").some((p) => /^[a-f0-9]{24,}$/i.test(p) || (p.length >= 32 && /^[A-Za-z0-9_]+$/.test(p) && /\d/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)));
+}
 /* These apps share a bare address that says nothing about what is behind it. */
 const KINDS = [[/(^|\.)instagram\.com$/, /^\/(reels?|share\/reel|[\w.]+\/reel)\//, "Instagram reel", "Instagram post"], [/(^|\.)tiktok\.com$/, /./, "TikTok video"], [/(^|\.)(youtube\.com|youtu\.be)$/, /^\/shorts\//, "YouTube Short", "YouTube video"], [/(^|\.)(facebook\.com|fb\.watch)$/, /reel|watch|video/, "Facebook video", "Facebook post"], [/(^|\.)(pinterest\.\w+(\.\w+)?|pin\.it)$/, /./, "Pinterest pin"], [/(^|\.)(reddit\.com|redd\.it)$/, /^$/, "", "Reddit post"], [/(^|\.)(x|twitter)\.com$/, /^$/, "", "Post on X"]];
 /* The maker is often in the address: tiktok.com/@name/video/1 */

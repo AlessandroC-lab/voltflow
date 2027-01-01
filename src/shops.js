@@ -1,7 +1,7 @@
 /* Looks on the web for shops that sell a product the catalog doesn't have. Gemini only suggests shops: the GitHub job then opens each one
    and keeps it only if its own page sells that exact product (scripts/add-shops.mjs). */
 import { fault, post } from "./watch.js";
-const MODELS = ["gemini-2.5-flash-lite", "gemini-flash-lite-latest"];   // the first may search the web on a free plan; the second only replaces it once it is retired
+const MODELS = ["gemini-2.5-flash-lite"];   // the one model that may search the web on a free plan. No other is tried: on newer ones each search can cost money
 const PROMPT = (p) => `Search the web for online shops that sell this exact product new and ship to Italy: ${JSON.stringify(p)}
 Prefer the maker's own store for Europe or Italy, then well-known Italian or EU shops. Search for each shop's customer rating too, such as on Trustpilot. Leave out marketplaces and auctions (Amazon, eBay, AliExpress, Temu, Vinted, Subito), price-comparison sites, second-hand or refurbished offers, and shops you find scam warnings for.
 Use only what you find in the search results. Never make up an address or a rating: when you don't find a rating, use 0.

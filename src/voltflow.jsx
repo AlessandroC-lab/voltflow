@@ -11,7 +11,7 @@ import { watch, recheck, describe, describeUrl, MAX_CHECKS, readAiKey, seconds, 
 import { readLink } from "./links.js";
 import { findShops, fetchFound } from "./shops.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, request as startRequest, progress as huntProgress, newest as newestRun, shopsFor } from "./hunt.js";
-import { makeIdea, validIdeas, sameIdea, siteOf, firstWords, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
+import { makeIdea, validIdeas, sameIdea, siteOf, isPrivate, firstWords, forgotten, STATUS, MAX_IDEAS } from "./ideas.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
 /* ───────────── Editable constants ───────────── */
@@ -915,10 +915,19 @@ const GIFT_BUDGETS = [25, 50, 100, 150, 200], LIST_IDEAS = ["Desk setup", "Next 
 const fullPrice = (item, prefs) => { const l = landed(item, prefs.includeEuFees); return l.kind === "fees" ? `${eur(l.low)}–${eur(l.high)}` : eur(l.low) + (l.kind === "tariff" ? " + duty" : ""); };
 const Thumb = ({ item, prefs, onOpen }) => <button type="button" className="vf-thumb" aria-label={`Preview ${item.name}`} onClick={() => onOpen(item)}><Visual item={item} photo={item.photo} exportMode={prefs.externalImgMode} /></button>;
 
+/* Typed text is kept here and stored after a short pause, so typing stays quick in a long list. */
+function NoteField({ value, onSave, ...props }) {
+  const [text, setText] = useState(value), now = useRef({ text: value, saved: value }), timer = useRef(0), save = useRef(onSave); save.current = onSave;
+  const store = useCallback(() => { clearTimeout(timer.current); if (now.current.text !== now.current.saved) { now.current.saved = now.current.text; save.current(now.current.text); } }, []);
+  useEffect(() => { if (value !== now.current.saved && now.current.text === now.current.saved) { now.current = { text: value, saved: value }; setText(value); } }, [value]);
+  useEffect(() => { const hide = () => store(); window.addEventListener("pagehide", hide); document.addEventListener("visibilitychange", hide); return () => { window.removeEventListener("pagehide", hide); document.removeEventListener("visibilitychange", hide); store(); }; }, [store]);
+  return <textarea {...props} rows={text ? 2 : 1} value={text} onBlur={store} onChange={(e) => { now.current.text = e.target.value; setText(e.target.value); clearTimeout(timer.current); timer.current = setTimeout(store, 400); }} />;
+}
+const IDEAS_SHOWN = 40;
 const AUTO_LOOKS = 10;   // a link may also come from a website that opens the app, so this limits what that can use up
 /* Projects seen online, kept so they aren't forgotten. */
 function IdeasSheet({ list, fresh, ready, looking, aiKey, onAiKey, onLook, onAdd, onChange, onDelete, onFind, onClose }) {
-  const [text, setText] = useState(""), [view, setView] = useState("open"), [find, setFind] = useState(""), [naming, setNaming] = useState(null), [bad, setBad] = useState(""), [keying, setKeying] = useState(false);
+  const [text, setText] = useState(""), [view, setView] = useState("open"), [find, setFind] = useState(""), [naming, setNaming] = useState(null), [bad, setBad] = useState(""), [keying, setKeying] = useState(false), [most, setMost] = useState(IDEAS_SHOWN);
   const isVideo = (i) => !!(i.url && youtubeId(firstUrl(i.url)));
   const w = find.trim().toLowerCase(), has = (i) => !w || `${i.title} ${i.orig} ${i.about} ${i.parts.join(" ")} ${i.note} ${i.by} ${siteOf(i)}`.toLowerCase().includes(w);
   const inView = (i, v) => (v === "open" ? i.status !== "done" : i.status === v), rows = list.filter((i) => i.id === fresh || (inView(i, view) && has(i))).sort((a, b) => (b.id === fresh) - (a.id === fresh) || b.at - a.at);
@@ -934,7 +943,7 @@ function IdeasSheet({ list, fresh, ready, looking, aiKey, onAiKey, onLook, onAdd
     {list.length > 5 && <label className="vf-find" htmlFor="vf-idea-find"><Icon as={Search} /><input id="vf-idea-find" type="search" autoComplete="off" aria-label="Search my ideas" placeholder="Search my ideas" value={find} onChange={(e) => setFind(e.target.value)} /></label>}
     {ready && !list.length && <p className="vf-empty">No ideas yet. The next cool project you see online can go here instead of being forgotten.</p>}
     {list.length > 0 && !rows.length && <p className="vf-empty">{w ? "No idea matches that." : "Nothing here."}</p>}
-    <ul className="vf-ideas">{rows.map((i) => <li key={i.id} className={i.id === fresh ? "fresh" : ""}>
+    <ul className="vf-ideas">{rows.slice(0, most).map((i) => <li key={i.id} className={i.id === fresh ? "fresh" : ""}>
       {naming === i.id ? <form className="vf-find" onSubmit={(e) => { e.preventDefault(); const t = e.target.elements[0].value.trim(); if (t) onChange(i.id, { title: t.slice(0, 160), raw: false, mine: true }); setNaming(null); }}><input aria-label="Name of this idea" maxLength={160} defaultValue={i.title} autoFocus /><Btn type="submit" className="main">Save</Btn></form>
         : <div className="vf-idea-top"><b>{i.url ? <OutLink href={i.url}>{i.title}</OutLink> : i.title}</b><button type="button" className="vf-icon" aria-label={`Rename ${i.title}`} onClick={() => setNaming(i.id)}><Icon as={Pencil} size={16} /></button></div>}
       <small>{[i.by, siteOf(i), `saved ${ago(new Date(i.at).toISOString())}`].filter(Boolean).join(", ")}</small>
@@ -942,9 +951,11 @@ function IdeasSheet({ list, fresh, ready, looking, aiKey, onAiKey, onLook, onAdd
       {i.about && <p className="vf-about">{i.about}</p>}
       {i.parts.length > 0 && <p className="vf-about"><b>Uses:</b> {i.parts.join(", ")}</p>}
       {i.orig && i.orig !== i.title && <small>Original title: {i.orig}</small>}
-      <textarea rows={i.note ? 2 : 1} maxLength={2000} aria-label={`Note for ${i.title}`} placeholder="Add a note: parts, why you liked it…" value={i.note} onChange={(e) => onChange(i.id, { note: e.target.value })} />
+      <NoteField maxLength={2000} aria-label={`Note for ${i.title}`} placeholder="Add a note: parts, why you liked it…" value={i.note} onSave={(note) => onChange(i.id, { note })} />
       <div className="vf-pick words" role="group" aria-label={`Status of ${i.title}`}>{STATUS.map(([v, l]) => <button type="button" key={v} aria-pressed={i.status === v} onClick={() => onChange(i.id, { status: v })}>{l}</button>)}</div>
-      <div className="vf-row">{i.url && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}{isVideo(i) && aiKey && i.look !== 3 && looking.id !== i.id && <Btn icon={Eye} disabled={!!looking.id} onClick={() => onLook(i.id, true)}>Watch for details</Btn>}{i.url && i.raw && i.look > 0 && looking.id !== i.id && <Btn icon={RefreshCw} disabled={!!looking.id} onClick={() => onLook(i.id, false)}>Read it again</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
+      {i.url && i.raw && isPrivate(i.url) && <p className="vf-fine">This looks like a private link, so it wasn't sent anywhere to find its title.</p>}
+      <div className="vf-row">{i.url && !isPrivate(i.url) && <Btn icon={Search} onClick={() => onFind(i.url)}>Find its products</Btn>}{isVideo(i) && aiKey && i.look !== 3 && looking.id !== i.id && <Btn icon={Eye} disabled={!!looking.id} onClick={() => onLook(i.id, true)}>Watch for details</Btn>}{i.url && i.raw && i.look > 0 && !isPrivate(i.url) && looking.id !== i.id && <Btn icon={RefreshCw} disabled={!!looking.id} onClick={() => onLook(i.id, false)}>Read it again</Btn>}<Btn icon={Trash2} aria-label={`Delete ${i.title}`} onClick={() => onDelete(i)}>Delete</Btn></div></li>)}</ul>
+    {rows.length > most && <Btn onClick={() => setMost(most + IDEAS_SHOWN)}>Show more ({rows.length - most})</Btn>}
     <p className="vf-fine">Ideas stay on this phone and are part of the backup in Settings. About once a day Voltflow shows you one you saved a while ago and haven't finished. To find their titles, links you save are sent to the site itself, Jina Reader or Microlink{aiKey ? `. Gemini turns that text into a title and summary, up to ${AUTO_LOOKS} a day, and can be wrong` : ""}.</p>
   </Sheet>;
 }
@@ -1686,12 +1697,14 @@ export default function VoltFlow() {
   }, [putIdeas]);
   const changeIdea = useCallback((id, o) => putIdeas(ideasNow.current.map((i) => (i.id === id ? { ...i, ...o } : i))), [putIdeas]);
   /* The title comes from YouTube at once. Then the link is read for what it is about, and Gemini, if there is a key, puts that in a clear title and summary. Watching the video takes long, so that happens only on a tap. */
-  const nameIdea = useCallback(async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw || i.mine) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && !now.mine && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } }, [changeIdea]);
+  const naming = useRef(new Map());
+  const nameIdea = useCallback((i) => { const going = naming.current.get(i.id); if (going) return going; const p = askName(i).finally(() => naming.current.delete(i.id)); naming.current.set(i.id, p); return p; }, []);
+  const askName = async (i) => { const id = youtubeId(firstUrl(i.url)); if (!id || !i.raw || i.mine) return; try { const t = await youtubeTitle(id), now = ideasNow.current.find((x) => x.id === i.id); if (now && now.raw && !now.mine && t.title) changeIdea(i.id, { title: t.title.slice(0, 160), by: t.by, raw: false }); } catch { /* tried again when the list is opened */ } };
   const [looking, setLooking] = useState({}), lookNow = useRef(""), triedNow = useRef(new Set()), keyNow = useRef(null); keyNow.current = aiKey;
   const autoOk = async () => { const day = new Date().toDateString(), was = (await loadKey(KEYS.autolook)).value || {}, n = was.day === day ? was.n || 0 : 0; if (n >= AUTO_LOOKS) return false; await saveKey(KEYS.autolook, { day, n: n + 1 }); return true; };
   const lookAt = useCallback(async (id, watchIt) => {
     const find = () => ideasNow.current.find((x) => x.id === id), i = find(); if (!i || !i.url || lookNow.current) return false;
-    const u = firstUrl(i.url), video = youtubeId(u), key = keyNow.current; if (watchIt && !(key && video)) return false;
+    const u = firstUrl(i.url), video = youtubeId(u), key = keyNow.current; if (watchIt ? !(key && video) : isPrivate(i.url) || navigator.onLine === false) return false;
     lookNow.current = id; setLooking({ id, watchIt }); if (!watchIt) { triedNow.current.add(id); changeIdea(id, { tries: i.tries + 1 }); }
     const use = (d, look) => { const now = find(); if (now) changeIdea(id, { about: d.about || now.about, parts: d.parts || now.parts, look, ...(d.title && !now.mine ? { title: d.title, orig: now.raw ? "" : now.orig || now.title, raw: false } : {}) }); };
     try {
@@ -1707,7 +1720,7 @@ export default function VoltFlow() {
     } catch (e) { if (watchIt) toast(e.message); else if (find() && navigator.onLine !== false) changeIdea(id, { look: 2 }); return !watchIt && navigator.onLine !== false; }
     finally { lookNow.current = ""; setLooking({}); }
   }, [changeIdea, nameIdea, toast]);
-  const lookAll = useCallback(async () => { for (let n = 0; n < AUTO_LOOKS; n++) { const i = ideasNow.current.find((x) => x.url && !x.about && x.status !== "done" && !triedNow.current.has(x.id) && (x.look === 0 || (x.raw && x.tries < 3))); if (!i || !(await lookAt(i.id))) return; } }, [lookAt]);
+  const lookAll = useCallback(async () => { for (let n = 0; n < AUTO_LOOKS; n++) { const i = ideasNow.current.find((x) => x.url && !x.about && !isPrivate(x.url) && x.status !== "done" && !triedNow.current.has(x.id) && (x.look === 0 || (x.raw && x.tries < 3))); if (!i || !(await lookAt(i.id))) return; } }, [lookAt]);
   /* Returns the idea's id, and whether it was there already. */
   const addIdea = useCallback((text) => {
     const i = makeIdea(text); if (!i) return null;
@@ -1718,8 +1731,9 @@ export default function VoltFlow() {
   const dropIdea = (i) => { putIdeas(ideasNow.current.filter((x) => x.id !== i.id)); toast("Idea deleted", { label: "Undo", run: () => { if (!ideasNow.current.some((x) => x.id === i.id)) putIdeas([i, ...ideasNow.current]); } }); };
   const addShown = (text) => { const id = addIdea(text); if (id) setSheet((s) => (s && s.type === "ideas" ? { ...s, fresh: id } : s)); return id; };
   useEffect(() => { if (shared && ideasReady) { const id = addIdea(shared); setShared(""); setSheet({ type: "ideas", fresh: id }); } }, [shared, ideasReady, addIdea]);
-  const ideasOpen = !!sheet && sheet.type === "ideas";
-  useEffect(() => { if (!ideasOpen || !ideasReady) return; ideasNow.current.filter((i) => i.raw).slice(0, 5).forEach(nameIdea); lookAll(); }, [ideasOpen, ideasReady, ideas.length, nameIdea, lookAll]);
+  const ideasOpen = !!sheet && sheet.type === "ideas", [online, setOnline] = useState(0);
+  useEffect(() => { const on = () => setOnline((n) => n + 1); window.addEventListener("online", on); return () => window.removeEventListener("online", on); }, []);
+  useEffect(() => { if (!ideasOpen || !ideasReady) return; ideasNow.current.filter((i) => i.raw).slice(0, 5).forEach(nameIdea); lookAll(); }, [ideasOpen, ideasReady, ideas.length, online, nameIdea, lookAll]);
   /* Saving is easy to do and easy to forget, so an old idea comes back at most once a day. */
   const nudged = useRef(false);
   useEffect(() => {

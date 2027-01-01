@@ -68,7 +68,7 @@ The page's security policy allows only its own files, product photos from `cdn.s
 - `api.github.com`, only with your own key, for **Search now** and the search on opening.
 - `www.youtube.com`, asked by **From link** for a video's title when you look up a YouTube link, and when you save one in My ideas.
 - `generativelanguage.googleapis.com` (Google Gemini), only with your own key, for YouTube links. It receives the link, title and description, and the names of similar catalog products for the second look. The key stays on the phone and is never exported.
-- `api.microlink.io` (Microlink, free for a small number of links a day), asked for the title of links saved in My ideas that Jina Reader can't open, such as TikTok and Instagram. It receives the link.
+- `api.microlink.io` (Microlink, free for a small number of links a day), asked for the title of links saved in My ideas that Jina Reader can't open, such as TikTok and Instagram. It receives the link. Links that look private (documents, mail, addresses with a login code) are never sent.
 - `r.jina.ai` (Jina Reader), asked for the text of a video page or web page, when you use **From link** for a link. It receives the link. Links saved in My ideas are read this way too.
 
 Photos can be turned off in Settings. The update job runs with no secrets and installs no packages.
