@@ -38,7 +38,7 @@ export function buildIndex(items) {
   }
   const n = new Map(); items.forEach((i) => n.set(i.brand, (n.get(i.brand) || 0) + 1));
   const brands = new Set([...n].filter((x) => x[1] > 1).map((x) => split(x[0])).filter((x) => x.length === 1 && x[0].length > 2 && !PLAIN.has(x[0])).map((x) => x[0]));
-  return { by, sku, link, brands };
+  return { by, sku, link, brands, items };
 }
 
 const CHIPS = [

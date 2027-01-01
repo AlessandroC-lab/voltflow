@@ -12,7 +12,7 @@ If one shop's feed fails, its last good items stay, marked with the date they we
 
 ## Find a gadget from a video or link
 
-Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/find.js`). It can't recognise something that is only shown or spoken.
+Tap **From link** and paste a YouTube video or Short, another link, or a video's description. On Android you can also share a link to Voltflow from another app. It reads the title and description, lists the products cited there (`src/cite.js`), and adds the catalog's price when the model matches (`src/match.js`, `src/find.js`). Brand, model, version and accessory must all agree, so a K2 Pro is never shown as a K2 Max and a case is never shown as the device; anything less certain is listed as similar. It can't recognise something that is only shown or spoken.
 
 ## Search now
 
@@ -62,4 +62,4 @@ Photos can be turned off in Settings. The update job runs with no secrets and in
 ## Change it
 
 - Shops, categories and filters: top of `scripts/update-catalog.mjs`.
-- App: edit `src/`, then `npm ci && npm run build`, and commit `public/` as well.
+- App: edit `src/`, then `npm ci && npm test && npm run build`, and commit `public/` as well.
