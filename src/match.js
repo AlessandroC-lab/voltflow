@@ -105,6 +105,14 @@ export function mentions(models, text, strict = false, hint = "") {
 }
 /* hint: the words of the link's address, which only choose between editions of the same model. */
 export const identify = (models, name, hint) => { const m = mentions(models, name, true, hint); return m.length ? m.sort((a, b) => b.why.length - a.why.length)[0].item : null; };
+/* The catalog's look-alikes of a name: same maker and family, any version. Used to ask which one it really is. */
+export function nearby(items, name, max = 8) {
+  const q = new Set(words(name)), told = [...q].filter((w) => !DESCR.has(w));
+  return items.map((item) => { const own = new Set(words(item.brand)), has = new Set(words(item.name)), made = [...own].some((w) => w.length > 1 && q.has(w)) || told.some((w) => own.has(w));
+    const hit = told.filter((w) => !own.has(w) && has.has(w)), real = hit.filter((w) => !isNumber(w) && !VERSION.has(w) && !SPEC.test(w) && !CHIP.test(w));
+    return { item, n: made && hit.length ? hit.length * 3 + real.length * 2 : real.length > 1 ? real.length * 3 : 0, extra: has.size }; })
+    .filter((x) => x.n).sort((a, b) => b.n - a.n || a.extra - b.extra).slice(0, max).map((x) => x.item);
+}
 /* Does the text give most of what the product is called, and not just its family and chip? */
 export const mostly = (item, why) => { const own = new Set(words(item.brand)), t = new Set(words(why)), h = words(headOf(item.name)[0] || item.name).filter((w) => !own.has(w)); return h.filter((w) => t.has(w)).length >= h.length * 0.6; };
 /* Does a listed name open with a maker the catalog's product doesn't have? */

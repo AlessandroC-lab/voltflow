@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import { firstUrl, youtubeId, urlWords, buildIndex, youtubeTitle, readPage } from "./find.js";
 import { readCited, twinOf } from "./cite.js";
-import { watch, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
+import { nearby } from "./match.js";
+import { watch, recheck, MAX_CHECKS, readAiKey, seconds, AI_KEY_PAGE } from "./watch.js";
 import { PROJECT, RUN_PAGE, KEY_PAGE, RECENT_MS, readKey, keyProblem, start as startHunt, progress as huntProgress, shopsFor } from "./hunt.js";
 import { PEOPLE, giftIdeas, tasteOf, turns, basketOf, earKind, earTurns, EAR_KINDS } from "./explore.js";
 
@@ -24,7 +25,7 @@ const EU_LIMIT = 150;
 const UPLIFT_LOW = +(DUTY_EUR * (1 + VAT_IT) + HANDLING_EUR).toFixed(2);     // 5.66
 const UPLIFT_HIGH = +((DUTY_EUR + HANDLING_EUR) * (1 + VAT_IT)).toFixed(2);  // 6.10
 const PRESETS = [10, 20, 35, 60, 100, 200];
-const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini" };   // github and gemini: keys, never exported
+const KEYS = { prefs: "gadgettok:prefs", wishlist: "gadgettok:wishlist", seen: "gadgettok:seen", extra: "gadgettok:extra", github: "gadgettok:github", auto: "gadgettok:auto", gemini: "gadgettok:gemini", pace: "gadgettok:pace" };   // github and gemini: keys, never exported
 const DEFAULT_EXTRA = { lists: [], compare: [], shipping: {}, cats: {}, more: [], hidden: [] };   // lists, comparison, shipping costs and taste
 const NO_FILTERS = { euOnly: false, saleOnly: false, newOnly: false, earKinds: [] }, SHOW_ALL = { selectedCategories: [], ...NO_FILTERS };
 const CAN_SHARE = typeof navigator !== "undefined" && !!navigator.share;
@@ -725,17 +726,44 @@ function HuntSheet({ catalog, hunt, first, setup: asked, prefs, setPref, hasKey,
     <p className="vf-fine">Shops release a few products a day, so a search often finds only new prices.</p>
   </Sheet>;
 }
+/* How far a search is. The steps are real; the time inside a step is an estimate from earlier searches on this phone. */
+const STEPS = { title: ["Asking YouTube for the title", 2], read: ["Reading the description", 12], page: ["Reading the page", 10], short: ["Gemini is watching the Short", 25], long: ["Gemini is watching the video", 60], check: ["Checking the exact models up close", 25] };
+function Progress({ plan, step, since, pace }) {
+  const [, tick] = useState(0); useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, []);
+  const need = (k) => pace[k] || STEPS[k][1], total = plan.reduce((a, k) => a + need(k), 0), at = plan.indexOf(step), spent = (Date.now() - since) / 1000, own = need(step);
+  const part = spent < own ? 0.9 * (spent / own) : 1 - 0.1 * Math.exp((own - spent) / own);   // slows down instead of pretending to be finished
+  const pct = Math.min(99, Math.round((plan.slice(0, at).reduce((a, k) => a + need(k), 0) + part * own) / total * 100)), left = Math.max(0, own - spent) + plan.slice(at + 1).reduce((a, k) => a + need(k), 0);
+  const say = spent > own * 1.15 ? "Taking longer than usual" : left < 8 ? "A few seconds left" : left < 75 ? `About ${Math.ceil(left / 5) * 5} seconds left` : `About ${Math.round(left / 60 * 2) / 2} minutes left`;
+  return <div className="vf-prog"><div><b>{STEPS[step][0]}</b><span>{pct}%</span></div><div className="vf-bar" role="progressbar" aria-label="Search progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct} aria-valuetext={`${pct}%. ${say}`}><i style={{ width: pct + "%" }} /></div><small>Step {at + 1} of {plan.length}. {say}</small></div>;
+}
 function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSearch, countFor }) {
   const index = useMemo(() => buildIndex(items), [items]);
   const [text, setText] = useState(first || ""), [state, setState] = useState(null), [busy, setBusy] = useState(""), run = useRef(0);
   const [eye, setEye] = useState(null), watching = useRef(null), [aiText, setAiText] = useState(""), [aiBad, setAiBad] = useState(""), [adding, setAdding] = useState(false);
-  const stopWatch = () => { if (watching.current) watching.current.abort(); watching.current = null; setEye(null); };
+  const [prog, setProg] = useState(null), pace = useRef({}), about = useRef({});
+  useEffect(() => { loadKey(KEYS.pace).then((r) => { const v = r.value; if (v && typeof v === "object") for (const k of Object.keys(STEPS)) if (v[k] > 0 && v[k] < 600) pace.current[k] = v[k]; }); }, []);
+  const go = (plan, step) => setProg({ plan, step, since: Date.now() });
+  const took = (step, since) => { const s = (Date.now() - since) / 1000, was = pace.current[step]; if (s < 0.5) return; pace.current = { ...pace.current, [step]: Math.round((was ? (was + s) / 2 : s) * 10) / 10 }; saveKey(KEYS.pace, pace.current); };
+  const stopWatch = () => { setProg(null); if (watching.current) watching.current.abort(); watching.current = null; setEye(null); };
   useEffect(() => () => { run.current = -1; if (watching.current) watching.current.abort(); }, []);
-  /* Gemini watches the video itself, at the same time as the description is read. */
-  const see = async (id, title, short, key = aiKey) => {
-    stopWatch(); const me = watching.current = new AbortController(); setEye({ id, title, short, busy: true });
-    try { const list = await watch(key, id, title, short, me.signal); if (watching.current === me) setEye({ id, title, short, list: list.map((p) => ({ ...p, item: twinOf(index, p.name) })) }); }
-    catch (e) { if (watching.current === me) setEye({ id, title, short, error: e.message, key: !!e.key }); }
+  /* Gemini watches the whole video, then looks again, up close, at the moments where the model isn't settled. */
+  const see = async (id, title, short, key = aiKey, before = []) => {
+    const kind = short ? "short" : "long", plan = [...before, kind, "check"], base = { id, title, short }; let t = Date.now();
+    stopWatch(); const me = watching.current = new AbortController(), live = () => watching.current === me; setEye({ ...base, busy: true }); go(plan, kind);
+    try {
+      const first = (await watch(key, id, title, short, about.current.id === id ? about.current.text : "", me.signal)).map((p) => ({ ...p, item: twinOf(index, p.name) })); if (!live()) return;
+      took(kind, t); setEye({ ...base, busy: true, list: first });
+      const rows = first.map((p, n) => ({ n, name: p.name, time: p.time, near: nearby(items, p.name), rank: p.role === "gear" || seconds(p.time) === null ? 9 : !p.sure ? 0 : !p.item ? 1 : 2 })).filter((r) => r.rank < 9 && (r.rank === 0 || r.near.length > (r.rank === 2 ? 1 : 0))).sort((a, b) => a.rank - b.rank).slice(0, MAX_CHECKS);
+      let list = first, unchecked = false;
+      if (rows.length) {
+        t = Date.now(); go(plan, "check");
+        try { const got = await recheck(key, id, rows, me.signal); took("check", t); list = [...first]; rows.forEach((r, k) => { const g = got[k]; if (!g) return; const p = first[r.n]; if (g.sure) list[r.n] = { ...p, name: g.name, sure: true, checked: true, item: g.item || twinOf(index, g.name) }; else list[r.n] = { ...p, sure: false }; }); }
+        catch { unchecked = true; }   // the first look still stands
+      }
+      if (!live()) return;
+      const had = new Set(); setEye({ ...base, unchecked, list: list.filter((p) => { const k = p.item ? p.item.id : p.name.toLowerCase(); return !had.has(k) && had.add(k); }) });
+    } catch (e) { if (live()) setEye({ ...base, error: e.message, key: !!e.key }); }
+    if (live()) setProg(null);
   };
   const addAi = async () => { const k = readAiKey(aiText); if (!k) { setAiBad("That doesn't look like a Gemini key. It starts with AQ. or AIza."); return; } setAiBad(""); setAiText(""); setAdding(false); await onAiKey(k); const v = state && state.video && firstUrl(state.url); if (v) see(youtubeId(v), state.title, state.short, k); };
   const show = (src, rest) => setState({ ...rest, ...readCited(index, src) });
@@ -747,23 +775,27 @@ function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSea
     const info = { url: !u || !alone ? "" : id ? "https://www.youtube.com/watch?v=" + id : u.href, video: !!id, src };
     setState(null); setBusy(""); stopWatch(); info.short = !!id && /\/shorts\//.test(u.pathname);
     if (id) {
-      setBusy("Asking YouTube for the title…");
+      setBusy("Asking YouTube for the title…"); go(["title", "read", ...(aiKey ? [info.short ? "short" : "long", "check"] : [])], "title");
       try { const t = await youtubeTitle(id); src.title = t.title; info.by = t.by; } catch (e) { info.note = /^40[0-4]$/.test(e.status) ? "YouTube says this video is private or doesn't exist." : "YouTube couldn't be reached. Check your connection."; }
       if (run.current !== me) return;
-      if (aiKey && !/private/.test(info.note || "")) see(id, src.title, info.short);
+      if (info.note) setProg(null);
     }
     setBusy(""); const now = { ...info, title: src.title }; show(src, now);
     const known = u && !id && readCited(index, src).items.some((f) => f.score >= 100);   // a shop page that is in the catalog
-    if (info.url && !info.note && !known) more(now); else if (known) setState((x) => ({ ...x, read: true }));
+    if (id && aiKey && !/private/.test(info.note || "")) {   // the description helps Gemini spell models, but isn't waited for long
+      await Promise.race([more(now, true), new Promise((r) => setTimeout(r, 20000))]);
+      if (run.current === me || (run.current === me + 1 && !watching.current)) see(id, src.title, info.short, aiKey, ["title", "read"]);
+    } else if (info.url && !info.note && !known) more(now); else if (known) setState((x) => ({ ...x, read: true }));
   };
-  const more = async (was) => {
-    const me = ++run.current; setBusy(was.video ? "Reading the video's description. This can take half a minute…" : "Reading the page. This can take half a minute…");
+  const more = async (was, then) => {
+    const me = ++run.current, t = Date.now(), step = was.video ? "read" : "page"; go(was.video ? ["title", "read", ...(then ? [was.short ? "short" : "long", "check"] : [])] : ["page"], step); setBusy(was.video ? "Reading the video's description. This can take half a minute…" : "Reading the page. This can take half a minute…");
     try {
       const p = await readPage(was.url, was.video); if (run.current !== me) return;
+      took(step, t); if (was.video) about.current = { id: youtubeId(firstUrl(was.url)), text: p.text };
       const product = !was.video && /\/(products?|dp|gp\/product|item|p)\//i.test(new URL(was.url).pathname);   // the rest of a product page is about other products
       show({ ...was.src, title: was.src.title || p.title, text: product ? "" : p.text, page: !was.video }, { ...was, title: was.title || p.title, read: true, note: "" });
     } catch { if (run.current === me) setState((x) => ({ ...x, failed: true, note: was.video ? "The description couldn't be read. Open it in YouTube, copy its text and paste it above." : "The page couldn't be read. Copy its text and paste it above." })); }
-    if (run.current === me) setBusy("");
+    if (run.current === me) { setBusy(""); if (!then) setProg(null); }
   };
   useEffect(() => { if (first) look(first); }, []);
   const paste = async () => { try { const t = await navigator.clipboard.readText(); if (t) { setText(t); look(t); } } catch { const el = document.getElementById("vf-link"); if (el) el.focus(); } };
@@ -776,7 +808,7 @@ function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSea
     <button type="button" className="vf-icon" aria-label={`Open ${item.name}`} onClick={() => onOpen(item)}><Icon as={Eye} size={18} /></button></li>;
   const elsewhere = (c) => <li key={c.name}><div className="vf-cited"><b>{c.name}</b>{c.url ? <OutLink href={c.url}>Open link<small>{hostOf(c.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(c.name)}>Search the web</OutLink>}</div></li>;
   const HOW = { said: "Said", shown: "Shown", both: "Said and shown" };
-  const seen = (p) => { const at = seconds(p.time), where = at === null ? HOW[p.how] : `${HOW[p.how]} at ${p.time}`, link = state && state.cited.find((c) => c.url && same(p, c));
+  const seen = (p) => { const at = seconds(p.time), where = at === null ? HOW[p.how] : `${HOW[p.how]} at ${p.time}`,  link = state && state.cited.find((c) => c.url && same(p, c));
     return p.item ? inCatalog(p.item, `${where} as “${clip(p.name, 44)}”`) : <li key={p.name}><div className="vf-cited"><b>{p.name}</b><small>{where}</small>
       {link ? <OutLink href={link.url}>Open link<small>{hostOf(link.url)}</small></OutLink> : <OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(p.name)}>Search the web</OutLink>}
       {at !== null && <OutLink href={`https://www.youtube.com/watch?v=${eye.id}&t=${at}s`}>Watch that moment</OutLink>}</div></li>; };
@@ -787,19 +819,20 @@ function LinkSheet({ items, first, aiKey, onAiKey, prefs, onClose, onOpen, onSea
     <label className="vf-field vf-key" htmlFor="vf-ai">Gemini key<input id="vf-ai" type="password" autoComplete="off" spellCheck="false" value={aiText} onChange={(e) => { setAiText(e.target.value); setAiBad(""); }} /></label>
     {aiBad && <p className="vf-warn" role="alert">{aiBad}</p>}
     <div className="vf-row"><Btn className="main" disabled={!aiText.trim()} onClick={addAi}>Save key</Btn><Btn onClick={() => { setAdding(false); setAiText(""); setAiBad(""); }}>Not now</Btn></div>
-    <p className="vf-fine">The key stays on this phone and goes only to Google, with the video's link and title. If your Google project has billing on, videos may cost money. In Europe, Google's terms may require a paid plan. Never share the key.</p></div>;
+    <p className="vf-fine">The key stays on this phone and goes only to Google, with the video's link, title and description. If your Google project has billing on, videos may cost money. In Europe, Google's terms may require a paid plan. Never share the key.</p></div>;
   return <Sheet title="Find from a link" onClose={onClose}>
     <p>Paste a YouTube video or Short, any other link, or a video's description.</p>
     <textarea id="vf-link" className="vf-paste" rows="3" aria-label="Link or text" placeholder="https://youtube.com/shorts/…" maxLength={60000} value={text} onChange={(e) => setText(e.target.value)} />
     <div className="vf-row"><Btn icon={Search} className="main" disabled={!text.trim() || !!busy} onClick={() => look(text)}>Find products</Btn><Btn onClick={paste}>Paste</Btn>{text && <Btn onClick={() => { run.current++; stopWatch(); setText(""); setState(null); setBusy(""); }}>Clear</Btn>}</div>
     {!s && !busy && <p className="vf-fine">Links are opened by Jina Reader (r.jina.ai), a free public service that sends back the page's text. It sees the link, so don't use private ones. It isn't an AI chat and costs nothing.{aiKey ? " YouTube videos are also watched by Google Gemini with your key." : ""}</p>}
     {!aiKey && !busy && (adding ? setupAi : <Btn icon={Eye} onClick={() => setAdding(true)}>Find products said or shown in videos</Btn>)}
+    {prog && <Progress {...prog} pace={pace.current} />}
     <div role="status" className="vf-find-out">
       {s && s.title && <p className="vf-heard"><b>{s.title}</b>{s.by && <small>{s.by}</small>}</p>}
-      {busy && <p className="vf-fine">{busy}</p>}
+      {(busy || (eye && eye.busy)) && !prog && <p className="vf-fine">{busy || "Gemini is watching the video."}</p>}
       {s && s.note && <p className="vf-warn">{s.note}</p>}
-      {eye && eye.busy && <p className="vf-fine">Gemini is watching the video. This can take a minute or two…</p>}
       {eye && eye.error && <p className="vf-warn">{eye.error}</p>}
+      {eye && !eye.busy && eye.unchecked && <p className="vf-warn">The second look at the exact models failed, so check versions yourself.</p>}
       {eye && eye.list && !list.length && <p>Gemini found no product in the video itself.</p>}
       {s && none && !list.length && !(eye && eye.busy) && !s.note && !busy && <p>{s.video ? "Neither the title nor the description names a product." : s.url ? "This page doesn't list a product I can recognise." : "No product is named in that text."}</p>}</div>
     {eye && eye.error && <div className="vf-row">{!eye.key && <Btn icon={RefreshCw} onClick={() => see(eye.id, eye.title, eye.short)}>Watch it again</Btn>}{eye.key && <Btn onClick={() => { onAiKey(null); stopWatch(); setAdding(true); }}>Change the Gemini key</Btn>}</div>}
@@ -1013,7 +1046,7 @@ function SettingsSheet({ prefs, setPref, hasKey, onSetup, storage, catalog, seen
     <p className="vf-fine">One file with your wishlist, lists, notes, photos, settings and what you've seen. Use it to move to a new phone. It doesn't include the GitHub or Gemini key.</p>
     <div className="vf-row"><Btn icon={Download} onClick={onBackup}>Save a backup</Btn><label className="vf-btn"><Icon as={Upload} size={17} />Restore a backup<input type="file" accept=".json,application/json" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) readText(f, onRestore, toast); }} /></label></div>
     <h4>Your data</h4>
-    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking. Google Gemini, an AI service, is used only if you add your own key in Find from a link; it gets the YouTube link and title. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
+    <p className="vf-fine">{{ loading: "Loading your saved items.", ready: "Your wishlist, notes and settings stay on this phone.", memory: "This browser blocks storage, so changes last only until you close the app.", error: "The last save failed. Export your wishlist to keep a copy." }[storage]} There is no tracking. Google Gemini, an AI service, is used only if you add your own key in Find from a link; it gets the YouTube link, title and description. Search now uses a GitHub key only if you add one; it is never exported and goes only to GitHub. Find from a link asks YouTube for a video's title, and Jina Reader for the text behind the link, so both see that link. Removing the app deletes your data, so save a backup now and then.</p>
     {!sure ? <Btn icon={Trash2} onClick={() => setSure(true)}>Delete all my data</Btn> : <div className="vf-install danger" role="alert"><b>Delete your wishlist, lists, notes, settings and saved keys from this phone?</b><p>This can't be undone. Save a backup first if you may want them back.</p><div className="vf-row"><Btn icon={Trash2} onClick={onWipe}>Yes, delete everything</Btn><Btn onClick={() => setSure(false)}>Keep my data</Btn></div></div>}
     <Btn icon={Info} onClick={onHelp}>How Voltflow works</Btn>
     {build && <p className="vf-fine">Version {build}</p>}
@@ -1662,7 +1695,7 @@ const CSS = `
 .vf-empty{color:var(--mut);padding:20px 0}
 .vf-wish{list-style:none}.vf-wish li{display:grid;grid-template-columns:96px 1fr 44px;gap:12px;padding:14px 0;border-top:1px solid var(--line);align-items:start}.vf-thumb{height:68px;padding:3px;border-radius:8px;border:1px solid var(--line);background:#0b0e12}
 .vf-wish b{line-height:1.25;display:block}.vf-wish p{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:center;margin:3px 0}.vf-wish p>span:first-child{font:700 15px var(--mono);color:var(--grn)}.vf-wish em{font:600 12px/1 var(--mono);padding:4px 7px;border-radius:4px;background:var(--amb);color:#291a02}
-.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
+.vf-paste{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #3a454f;background:#0b0e12;font-size:16px!important;resize:vertical}.vf-find-out{display:grid;gap:8px}.vf-hunt{list-style:none;margin:0;padding:0}.vf-hunt li{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.vf-hunt li>svg{color:hsl(var(--hue,158) 80% 72%)}.vf-hunt small{display:block;color:var(--mut);font-size:13px;margin-top:2px}.vf-steps{margin:0;padding-left:22px;display:grid;gap:10px;line-height:1.45}.vf-key input{width:100%;min-height:48px;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;color:var(--ink);font-size:16px}.vf-key{display:grid;gap:8px;grid-template-columns:1fr}.vf-cited{display:grid;gap:4px;grid-column:1/-1;flex:1}.vf-cited a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--grn)}.vf-cited small{color:#9fb0bd}.vf-find-out:empty{display:none}.vf-prog{display:grid;gap:8px}.vf-prog>div:first-child{display:flex;justify-content:space-between;gap:12px}.vf-prog span{font-variant-numeric:tabular-nums}.vf-prog small{color:var(--mut)}.vf-bar{height:8px;border-radius:8px;background:#26303a;overflow:hidden}.vf-bar i{display:block;height:100%;border-radius:8px;background:var(--grn);transition:width .5s linear}@media (prefers-reduced-motion:reduce){.vf-bar i{transition:none}}.vf-root .vf-heard{padding:10px 14px;border-left:3px solid var(--grn);background:#0b0e12;overflow-wrap:anywhere}.vf-heard small{display:block;color:var(--mut)}.vf-root .vf-warn{color:#fbc566}.vf-btn small{color:var(--mut);font-weight:500}.vf-links{list-style:none;display:grid;gap:4px}.vf-links li{overflow-wrap:anywhere;padding:8px 0;border-bottom:1px solid var(--line)}.vf-links small{display:block;color:var(--mut)}
 .vf-wish textarea{display:block;width:100%;margin-top:8px;min-height:44px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b0e12;font-size:16px;resize:vertical}
 .vf-tray{position:absolute;top:72px;left:0;right:0;z-index:6;display:flex;justify-content:center;gap:6px;pointer-events:none}.vf-tray>*{pointer-events:auto;box-shadow:0 4px 16px #0007}.vf-tray .vf-btn{min-height:44px;border-radius:22px}.vf-tray .vf-icon{border-radius:22px}.vf-strip.low{top:122px}
 .vf-rail>button.picked,.vf-rail>button.picked:hover:not(:disabled){background:var(--grn);color:#04251a}.vf-rail>button.picked small{color:inherit}.vf-root .vf-icon.saved{background:#e11d48;border-color:#e11d48;color:#fff}.vf-btn.on{border-color:var(--grn);background:#0f3a2c}
