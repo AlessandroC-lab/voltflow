@@ -57,7 +57,7 @@ const SHOPS = [
 ];
 /* Shops the app found for a product that was missing. Their whole list is read only where it can be, and only for tech. */
 const TECH = /keyboard|\bmouse\b|headphone|earphone|earbud|headset|speaker|soundbar|microphone|camera|webcam|charger|power ?bank|\bhub\b|dock|monitor|projector|smart ?(watch|home|light|lock|plug|display|band|ring|scale)|tracker|console|controller|gamepad|handheld|e-?reader|tablet|robot|drone|3d printer|esp32|arduino|raspberry|sensor|lamp|\bled\b|\bdac\b|amplifier|multimeter|soldering|router|\bnas\b|synth|stream deck|tastiera|cuffie|auricolari|altoparlante|caricatore|fotocamera|lampada|stampante 3d/i;
-for (const f of loadFound().shops) SHOPS.push({ host: f.host, name: SHOPS.some((s) => s.name.toLowerCase() === f.name.toLowerCase()) ? f.host : f.name, origin: f.eu ? "eu_store" : "non_eu", found: true, everyday: true, vendorNames: true, resells: true, feed: f.feed && !SHOPS.some((s) => s.host === f.host), pages: f.pages, only: TECH, caps: { cool_tech: 60, audio: 40 } });
+for (const f of loadFound().shops) SHOPS.push({ host: f.host, name: SHOPS.some((s) => s.name.toLowerCase() === f.name.toLowerCase()) ? f.host : f.name, origin: f.eu ? "eu_store" : "non_eu", found: true, known: !!f.known, everyday: true, vendorNames: true, resells: true, feed: f.feed && !SHOPS.some((s) => s.host === f.host), pages: f.pages, only: TECH, caps: { cool_tech: 60, audio: 40 } });
 const MIN_EUR = 2, MAX_EUR = 400, PER_SHOP_CATEGORY = 900;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -228,10 +228,10 @@ async function readPicks(shop, rates) {
     const id = "found-" + createHash("sha256").update(url).digest("hex").slice(0, 14);
     try {
       const p = await readPage(url), fx = rates[p.currency]; if (!p.stock || !fx || !isSame(want, p)) continue;
-      const title = p.brand && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name, like = { everyday: true, name: shop.name }, category = categorise(title, "", "", like, p.about) || "cool_tech", price = Math.round((p.price / fx) * 100) / 100, ear = category === "audio";
+      const title = p.brand && !shop.name.toLowerCase().startsWith(p.brand.toLowerCase()) && !p.name.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name, like = { everyday: true, name: shop.name }, category = categorise(title, "", "", like, p.about) || "cool_tech", price = Math.round((p.price / fx) * 100) / 100, ear = category === "audio";
       const sp = specs(category, title, p.about, ""); if (ear) sp.connectivity = isWireless(title, "", p.about, like) ? "Bluetooth" : "Wired";
       out.push({ id, name: clip(title, 100), brand: p.brand || clip(title.split(" ")[0], 30), mpn: p.mpn || null, category, priceEur: price, priceNote: p.currency === "EUR" ? "Shop price; shipping extra" : `Converted from ${p.price} ${p.currency} at the ECB rate; shipping extra`, originZone: shop.origin, merchant: shop.name, url, imageUrl: p.image ? p.image + (p.image.includes("?") ? "&" : "?") + "width=720" : null,
-        hook: hook(title, p.about) || "See the shop page for details.", specs: sp, pros: ["Found for a product you looked for", "In stock at the last check"], caveat: clip(`This shop was found by a web search, so check its terms and shipping to Italy. ${shop.origin === "non_eu" ? "It may ship from outside the EU." : ""}`, 190), svgVariant: variantFor(category, title), picked: true });
+        hook: hook(title, p.about) || "See the shop page for details.", specs: sp, pros: ["Found for a product you looked for", "In stock at the last check"], caveat: clip(`${shop.known ? "Check the shipping cost to Italy before ordering." : "This shop was found by a web search, so check its terms and shipping to Italy."} ${shop.origin === "non_eu" ? "It may ship from outside the EU." : ""}`, 190), svgVariant: variantFor(category, title), picked: true });
     } catch (e) { const was = old.items.find((i) => i.id === id); if (was) out.push(was); console.warn(`${shop.name}: ${url} (${e.message})`); }
     await sleep(500);
   }

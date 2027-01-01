@@ -45,6 +45,9 @@ try {
   const g = readShops('x [{"name":"<b>A</b>","host":"javascript:alert(1)","url":"javascript:alert(1)","rating":5,"reviews":99},{"name":"Amazon","host":"www.amazon.it","url":"https://www.amazon.it/x","rating":5,"reviews":99},{"name":"B","host":"good.it","url":"https://evil.com/x","rating":4,"reviews":50}] y');
   ok("scripts and marketplaces are left out", g.length === 1 && g[0].host === "good.it" && g[0].url === ""); ok("nonsense answer", readShops("sorry") === null && readShops("{}") === null);
   const v = tidy({ products: [null, 5, { name: "A".repeat(999), brand: "B" }, { name: "https://evil.test X1", brand: "", time: "1:2:3:4" }, { name: "\u202eevil", sure: "yes" }] }); ok("video answers are cut to shape", v.every((p) => p.name.length <= 130 && !/https?:|\u202e/.test(p.name) && p.sure === false));
+  for (const [w, n, b] of [["Raspberry Pi 500+", "Raspberry Pi 500", "Raspberry Pi"], ["Unitree Go2", "Unitree Go2 R3 Remote Controller", "Unitree"], ["Unitree Go2", "Unitree Go2 Battery", "Unitree"], ["Unitree Go2", "Unitree Go2 Standard Battery Charger", "Unitree"]]) ok(`${n} is not ${w}`, !isSame(w, { name: n, brand: b }));
+  ok("battery life is no battery", isSame("Sony WH-1000XM5", { name: "Sony WH-1000XM5 Headphones, 30 h battery life", brand: "Sony" }));
+  ok("plus sign", isSame("Raspberry Pi 500+", { name: "Raspberry Pi 500+ (UK)", brand: "Raspberry Pi" }));
   ok("same product", isSame("Logitech MX Master 3S", { name: "Logitech MX Master 3S Mouse", brand: "Logitech" }) && !isSame("Logitech MX Master 3S", { name: "Logitech MX Master 3", brand: "Logitech" }));
 } finally { fs.writeFileSync(FILE, before); }
 console.log(bad ? `${bad} of ${n} failed` : `All ${n} safety checks passed`); process.exit(bad ? 1 : 0);

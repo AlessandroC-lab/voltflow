@@ -745,22 +745,23 @@ function SeekSheet({ product, quest, catalog, aiKey, hasKey, pace, prefs, onAiKe
   const [text, setText] = useState(product || ""), q = quest && quest.product === text.trim() ? quest : null, busy = quest && quest.busy;
   const items = q && q.urls ? q.urls.map((u) => catalog.items.find((i) => i.url === u)).filter(Boolean) : q && q.item ? [q.item] : [];
   return <Sheet title="Find a shop for it" onClose={onClose}>
-    <p>For a product that isn't in the catalog. Voltflow looks for trusted shops that sell it, adds them, and shows it to you.</p>
+    <p>For a product that isn't in the catalog. Voltflow searches its trusted shops and the maker's own store, and the wider web if your Gemini plan allows it. Then it adds the product and shows it to you.</p>
     <label className="vf-find" htmlFor="vf-want"><Icon as={Search} /><input id="vf-want" type="search" autoComplete="off" maxLength={90} aria-label="Product" placeholder="Brand and model, like Sony WH-1000XM5" value={text} onChange={(e) => setText(e.target.value)} /></label>
-    {!PROJECT ? <p className="vf-warn">This works only in the app opened from its GitHub address.</p> : !aiKey ? <AiSetup onSave={onAiKey} /> : !hasKey ? <div className="vf-install"><b>One more key</b><p>The shops are checked by your GitHub project, so the app needs your GitHub key too.</p><Btn className="main" onClick={onSetup}>Set up the GitHub key</Btn></div>
+    {!PROJECT ? <p className="vf-warn">This works only in the app opened from its GitHub address.</p> : !hasKey ? <div className="vf-install"><b>It needs your GitHub key</b><p>The shops are checked by your GitHub project, so the app needs your GitHub key.</p><Btn className="main" onClick={onSetup}>Set up the GitHub key</Btn></div>
       : <Btn icon={Search} className="main" disabled={!!busy || text.trim().length < 3} onClick={() => onSeek(text.trim())}>{busy ? "Searching…" : "Find shops"}</Btn>}
+    {PROJECT && hasKey && !aiKey && !busy && <p className="vf-fine">Without a Gemini key only the trusted shops are searched. You can add one in From link.</p>}
     {busy && !q && <p className="vf-fine">Still looking for {quest.product}.</p>}
     {q && q.step && <Progress plan={SEEK_PLAN} step={q.step} since={q.since} pace={pace} />}
     <div role="status" className="vf-find-out">{q && q.text && <p className={q.error ? "vf-warn" : ""}>{q.text}</p>}</div>
     {items.length > 0 && <ul className="vf-wish">{items.map((i) => <li key={i.id}><Thumb item={i} prefs={prefs} onOpen={onOpen} />
       <div><b>{i.name}</b><p><span>{eur(i.priceEur)}</span> <LandedNote item={i} prefs={prefs} /></p><p className="vf-fine">{i.merchant}{fitsBudget(i, prefs) ? "" : ", above your budget"}</p></div>
       <button type="button" className="vf-icon" aria-label={`Open ${i.name}`} onClick={() => onOpen(i)}><Icon as={Eye} size={18} /></button></li>)}</ul>}
-    {q && q.shops && q.shops.length > 0 && <><h4>Shops found on the web</h4><ul className="vf-links">{q.shops.map((s) => { const r = (q.results || []).find((x) => x.host.replace(/^www\./, "") === s.host.replace(/^www\./, "")), done = r && r.ok;
-      return <li key={s.host}><OutLink href={s.url || "https://" + s.host}>{s.name}</OutLink><small>{s.official ? "Maker's own store" : s.rating ? `Rated ${s.rating} of 5 by ${s.reviews.toLocaleString("en")} buyers` : "No rating found"}, according to Gemini</small>
+    {q && q.shops && q.shops.length > 0 && <><h4>Shops checked</h4><ul className="vf-links">{q.shops.map((s) => { const r = (q.results || []).find((x) => x.host.replace(/^www\./, "") === s.host.replace(/^www\./, "")), done = r && r.ok;
+      return <li key={s.host}><OutLink href={s.url || "https://" + s.host}>{s.name}</OutLink><small>{s.known ? "One of Voltflow's trusted shops" : s.official ? "Maker's own store, according to Gemini" : s.rating ? `Rated ${s.rating} of 5 by ${s.reviews.toLocaleString("en")} buyers, according to Gemini` : "No rating found"}</small>
         <small>{done ? "Added to your shops" : r ? `Not added: ${r.why}` : !s.trusted ? "Not added: its ratings are too low or too few" : q.busy ? "Being checked" : "Not checked"}</small></li>; })}</ul></>}
     {q && q.queries && q.queries.length > 0 && <><h4>Searched on Google</h4><div className="vf-row">{q.queries.map((x) => <OutLink key={x} className="vf-btn" href={"https://www.google.com/search?q=" + encodeURIComponent(x)}>{x}</OutLink>)}</div></>}
-    {q && !q.busy && !items.length && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(q.product + " site:idealo.it")}>Compare prices on idealo</OutLink></p>}
-    <p className="vf-fine">Gemini finds the shops and their ratings and can be wrong. Before adding one, GitHub opens the shop and checks that it is at least two years old and sells this exact model, with a price and in stock. Check any new shop yourself before you pay. Added shops are searched again with the others; remove them in Settings.</p>
+    {q && !q.busy && <p className="vf-src"><OutLink href={"https://duckduckgo.com/?q=" + encodeURIComponent(q.product + " site:idealo.it")}>{items.length ? "See if it costs less elsewhere, on idealo" : "Compare prices on idealo"}</OutLink></p>}
+    <p className="vf-fine">Gemini finds the shops and their ratings and can be wrong. Before adding a new one, GitHub opens the shop and checks that it is at least two years old and sells this exact model, with a price and in stock. Check any new shop yourself before you pay. Added shops are searched again with the others; remove them in Settings.</p>
   </Sheet>;
 }
 /* How far a search is. The steps are real; the time inside a step is an estimate from earlier searches on this phone. */
@@ -1446,13 +1447,14 @@ export default function VoltFlow() {
     const tell = (text, item) => { if (!live()) return; const top = latest.current.sheet; if (!top || top.type !== "seek") toast(text, item ? { label: "See it", run: () => openItem(item) } : { label: "Details", run: () => setSheet({ type: "seek", product }) }); };
     const have = twinOf(buildIndex(catalogNow.current.items), product); if (have) { say({ busy: false, item: have, text: "It is already in your catalog." }); return; }
     try {
-      step("web"); const { list, queries } = await findShops(aiKey, product); if (!live()) return; say({ shops: list, queries });
-      const good = list.filter((s) => s.trusted); if (!good.length) { const text = list.length ? "Shops were found, but none with ratings good enough to add by itself." : "No shop was found that sells this exact product."; say({ busy: false, step: null, text }); tell(text); return; }
+      let list = [], queries = [], limited = !aiKey; if (aiKey) { step("web"); ({ list, queries, limited } = await findShops(aiKey, product)); if (!live()) return; say({ shops: list, queries }); }
+      const good = list.filter((s) => s.trusted);
       step("shops"); const f = await askShops({ product, shops: good.map(({ name, host, url, rating, reviews, official, eu }) => ({ name, host, url, rating, reviews, official, eu })) }, live, () => step("load")); if (!f) return;
+      const mine = f.last.results.filter((r) => r.known).map((r) => ({ name: r.name, host: r.host, url: r.url, known: true, trusted: true })); say({ shops: [...mine, ...list.filter((s) => !mine.some((m) => m.host.replace(/^www\./, "") === s.host.replace(/^www\./, "")))] });
       const urls = f.last.results.filter((r) => r.ok).map((r) => r.url); let c = urls.length ? await freshCatalog() : null;
       for (let n = 0; c && n < 5 && !c.items.some((i) => urls.includes(i.url)); n++) { await new Promise((ok) => setTimeout(ok, 4000)); c = await freshCatalog(); }
       if (!live()) return; step(null); const item = c && c.items.find((i) => urls.includes(i.url));
-      const text = item ? `Found at ${urls.length === 1 ? "one shop" : `${urls.length} shops`} and added to your catalog.` : urls.length ? "The shop was added, but its price isn't in the catalog yet. It will be read again at the next search." : "None of these shops passed the check, so nothing was added. You can still open them below.";
+      const text = item ? `Found at ${urls.length === 1 ? "one shop" : `${urls.length} shops`} and added to your catalog.` : urls.length ? "The shop was added, but its price isn't in the catalog yet. It will be read again at the next search." : mine.length ? "Your trusted shops sell it, but it is out of stock right now. Try again later." : `No shop that could be checked sells this exact model${limited ? ". Google's web search isn't included in your Gemini plan, so only trusted shops and the maker's own store were searched" : ""}. Compare prices below to see who has it.`;
       say({ busy: false, results: f.last.results, urls, text }); tell(item ? `${product}: ${eur(item.priceEur)} at ${item.merchant}` : text, item);
     } catch (e) { say({ busy: false, step: null, error: true, text: e.message }); tell(e.message); }
   };

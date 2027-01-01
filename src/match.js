@@ -16,7 +16,7 @@ const isModel = (t) => t.length >= 3 && /\d/.test(t) && /[a-z]/.test(t) && !SPEC
 const isNumber = (t) => /^\d+(\.\d+)?$/.test(t);
 
 /* Same words however they are written: II = 2, "Dev Board" = "Devboard", "RG 35XXPro" = "RG35XX Pro". */
-export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero").replace(/\b(mpu|bme|bmp|pmw|paa|vl|icm|lsm|bno|ina|scd|sgp|sht|dht|tmc|drv|max|hx|mlx|apds|tcs|ads|mcp|sr|hc-sr)[- ](\d{2,5}[a-z]?\w*)\b/gi, "$1$2"))
+export const words = (s) => split(String(s).replace(/(\d)[”″"]/g, "$1 inch ").replace(/\bdev(elopment)?[ -]board\b/gi, "devboard").replace(/\be-?(ink|paper)\b/gi, "e$1").replace(/([a-z0-9])\+(?=[\s,;:)]|$)/gi, "$1 plus").replace(/\bwi-fi\b/gi, "wifi").replace(/\bv(\d+)\.\d+\.\d+\b/gi, "v$1").replace(/([a-z]): (?=\d\b)/gi, "$1 ").replace(/\bflipperzero\b/gi, "flipper zero").replace(/\b(mpu|bme|bmp|pmw|paa|vl|icm|lsm|bno|ina|scd|sgp|sht|dht|tmc|drv|max|hx|mlx|apds|tcs|ads|mcp|sr|hc-sr)[- ](\d{2,5}[a-z]?\w*)\b/gi, "$1$2"))
   .flatMap((t) => { if (ROMAN[t]) return [ROMAN[t]]; const v = t.match(/^(plus|pro|max|ultra|mini)(\d)$/); if (v) return [v[1], v[2]]; const m = t.match(/^([a-z]*\d+[a-z]{0,2})(pro|max|plus|mini|ultra|lite)$/); return m ? [m[1], m[2]] : [t]; })
   .reduce((out, t) => { const p = out[out.length - 1]; if (/^(w|mah|gb|mm|inch|hz)$/.test(t) && p && isNumber(p) && t !== "w" || (t === "w" && p && +p >= 15)) out[out.length - 1] = p + t; else out.push(t); return out; }, []);
 
@@ -139,12 +139,15 @@ export function clashes(line, why, item) {
   const has = words(item.name), next = t[at + w.length], own = words(item.brand).some((b) => w.includes(b));
   return (!own && at > 0 && otherMaker(t[at - 1], item)) || (!!next && !has.includes(next) && ((CHIP.test(next) && has.some((x) => CHIP.test(x))) || (VERSION.has(next) && next.length > 1) || /^\d(\.\d)?$/.test(next)));
 }
-const PARTS = set("case cable adapter stand strap battery tips keycap bumper clone firmware dock lens"), SPARE = set("handle grip pouch skin film glass vetro pellicola cinturino supporto batteria caricabatterie ricambio spare parts accessory accessories refurbished ricondizionato ricondizionata usato used");
+const PARTS = set("case cable adapter stand strap battery tips keycap bumper clone firmware dock lens"), SPARE = set("remote telecomando handle grip pouch skin film glass vetro pellicola cinturino supporto batteria caricabatterie ricambio spare parts accessory accessories refurbished ricondizionato ricondizionata usato used");
+/* Words that make a listing something for the product, not the product. */
+export const spareFor = (wanted, name) => { const asked = new Set(words(wanted)); return words(name).some((x) => SPARE.has(x) && !asked.has(x)) || (/\b(battery charger|spare battery|replacement|charger for|battery for)\b/i.test(name) && !asked.has("battery") && !asked.has("charger")) || (/\bbatter(y|ies)\b/i.test(name) && !asked.has("battery") && !/\b(with|life|hours?|\d+ ?h|\d+ ?mah|long)\b/i.test(name)); };
 /* One shop listing against the product asked for: the whole model name in one piece, no other version after it, and not an accessory for it. */
 export function isListing(wanted, name, brand = "") {
   const own = new Set(words(brand)), all = words(name); let w = words(wanted).filter((x) => !own.has(x) && !DESCR.has(x)); if (w.join("").length < 3) w = words(wanted).filter((x) => !own.has(x));   // "Nothing Ear (a)"
   const t = all.filter((x) => !own.has(x) && (!DESCR.has(x) || w.includes(x) || /^(for|per|with|con)$/.test(x)));
   if (!w.length || (w.length === 1 && w[0].length < 3) || w.every((x) => ACCESSORY[x])) return false;
+  if (spareFor(wanted, name)) return false;
   const maker = words(wanted)[0]; if (own.size && !own.has(maker) && !all.includes(maker) && !w.includes(maker)) return false;
   const at = t.findIndex((_, n) => w.every((x, k) => t[n + k] === x)); if (at < 0) return false;
   const next = t[at + w.length], asked = new Set(words(wanted));
